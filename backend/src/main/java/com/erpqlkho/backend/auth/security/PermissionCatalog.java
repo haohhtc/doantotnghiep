@@ -65,6 +65,7 @@ public class PermissionCatalog {
                     new PageDef("stock_take", "Kiểm kê kho", List.of("view", "create", "edit", "confirm", "delete")),
                     new PageDef("stock_receipt", "Phiếu nhập kho khác", List.of("view", "create", "edit", "confirm", "delete")),
                     new PageDef("van_sale_advance", "Ứng hàng", List.of("view", "confirm")),
+                    new PageDef("van_sale_return", "Trả hàng (App)", List.of("view", "confirm")),
                     new PageDef("stock", "Tồn kho", List.of("view")))),
 
             // "Tra hang NCC" o day THUC RA thuoc menu "Mua hàng (Purchase Order)" rieng cua Sidebar

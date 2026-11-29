@@ -156,6 +156,11 @@ public class SecurityConfig {
                         // Tu choi dung chung quyen voi Xac nhan (cung 1 nguoi/buoc quyet dinh, khong tach quyen rieng).
                         .requestMatchers(HttpMethod.POST, "/api/van-sale-advances/*/reject").hasAuthority("PERM_van_sale_advance:confirm")
 
+                        // Tra hang: cung mo hinh voi Ung hang - CHUA dong GET/POST con lai (app Van-Sale tu
+                        // tao phieu, chi can dang nhap), chi rang buoc rieng 2 endpoint Xac nhan/Tu choi.
+                        .requestMatchers(HttpMethod.POST, "/api/van-sale-returns/*/confirm").hasAuthority("PERM_van_sale_return:confirm")
+                        .requestMatchers(HttpMethod.POST, "/api/van-sale-returns/*/reject").hasAuthority("PERM_van_sale_return:confirm")
+
                         .requestMatchers(HttpMethod.POST, "/api/inventory-transfers/*/confirm-send").hasAuthority("PERM_inventory_transfer:confirm_send")
                         .requestMatchers(HttpMethod.POST, "/api/inventory-transfers/*/confirm-receive").hasAuthority("PERM_inventory_transfer:confirm_receive")
                         .requestMatchers(HttpMethod.POST, "/api/inventory-transfers/*/reject").hasAuthority("PERM_inventory_transfer:confirm_receive")

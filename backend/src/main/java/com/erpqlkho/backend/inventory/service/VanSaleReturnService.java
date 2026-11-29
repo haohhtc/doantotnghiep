@@ -27,8 +27,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 // "Tra hang" (App Van-Sale) - chieu NGUOC lai VanSaleAdvanceService: NVBH tra hang con du cuoi
-// ngay ve Kho Main. Duyet se chuyen Van->Main CHI NHANH that VA tru "Kho NV" cua dung nguoi tra
-// (chan neu vuot so dang co - xem EmployeeStockService.decrease()).
+// ngay ve Kho Main. App CHI gui yeu cau (DRAFT) - phai cho thu kho xac nhan tren Web (giong
+// VanSaleAdvanceService) moi thuc su chuyen Van->Main CHI NHANH that VA tru "Kho NV" cua dung
+// nguoi tra (chan neu vuot so dang co - xem EmployeeStockService.decrease()).
 @Service
 @RequiredArgsConstructor
 public class VanSaleReturnService {
@@ -45,13 +46,31 @@ public class VanSaleReturnService {
     private final UomConversionService uomConversionService;
     private final InventoryEventPublisher inventoryEventPublisher;
 
+    // @Transactional (du chi readOnly) BAT BUOC o day - resolveCurrentBranch() co the phai lazy-
+    // load RouteMaster cua 1 RouteSalesmanAssignment (quan he LAZY) - xem VanSaleAdvanceService.
+    @Transactional(readOnly = true)
     public List<VanSaleReturn> findAll() {
-        return vanSaleReturnRepository.findAll();
+        List<VanSaleReturn> all = vanSaleReturnRepository.findAll();
+        all.forEach(this::enrichResolvedBranch);
+        return all;
     }
 
+    @Transactional(readOnly = true)
     public VanSaleReturn findById(Long id) {
-        return vanSaleReturnRepository.findById(id)
+        VanSaleReturn ret = vanSaleReturnRepository.findById(id)
                 .orElseThrow(() -> ApiException.notFound("Khong tim thay phieu tra hang id=" + id));
+        enrichResolvedBranch(ret);
+        return ret;
+    }
+
+    // NVBH thuong KHONG gan san user.branch (chi nhanh suy dong tu Tuyen) nen gan tam chi nhanh
+    // suy ra duoc vao object tra ve (CHI trong bo nho, KHONG luu xuong DB) de Frontend loc dung
+    // theo Chi nhanh dang chon o Header - xem VanSaleAdvanceService.enrichResolvedBranch().
+    private void enrichResolvedBranch(VanSaleReturn ret) {
+        Employee employee = ret.getEmployee();
+        if (employee != null && employee.getUser() != null && employee.getUser().getBranch() == null) {
+            employee.getUser().setBranch(employeeService.resolveCurrentBranch(employee));
+        }
     }
 
     @Transactional
@@ -62,7 +81,13 @@ public class VanSaleReturnService {
         ret.setCreatedBy(currentUser());
         applyDto(ret, dto);
 
-        return vanSaleReturnRepository.save(ret);
+        VanSaleReturn saved = vanSaleReturnRepository.save(ret);
+        // Bao realtime cho Web NGAY luc tao (giong VanSaleAdvanceService.create()) - "co yeu cau
+        // Tra hang moi dang cho xac nhan". Kem branchId de Frontend loc dung chi nhanh.
+        Branch branch = employeeService.resolveCurrentBranch(saved.getEmployee());
+        inventoryEventPublisher.publish("RETURN", saved.getEmployee().getFullName(),
+                branch == null ? null : branch.getId(), saved.getEmployee().getId(), saved.getDocNumber());
+        return saved;
     }
 
     @Transactional
@@ -105,8 +130,28 @@ public class VanSaleReturnService {
 
         ret.setStatus("CLOSED");
         VanSaleReturn saved = vanSaleReturnRepository.save(ret);
-        inventoryEventPublisher.publish("RETURN", ret.getEmployee().getFullName(), van.getBranch().getId(),
-                ret.getEmployee().getId(), saved.getDocNumber());
+        // Bao rieng cho App Van-Sale (NVBH co phieu vua duoc duyet) - khac eventType voi luc tao
+        // (RETURN) de App phan biet "co phieu moi" voi "phieu CUA MINH vua duoc duyet" - xem
+        // VanSaleAdvanceService.confirm().
+        inventoryEventPublisher.publish("RETURN_CONFIRMED", saved.getEmployee().getFullName(),
+                van.getBranch().getId(), saved.getEmployee().getId(), saved.getDocNumber());
+        return saved;
+    }
+
+    // Tu choi khi con DRAFT - chua dung den ton kho (confirm() moi la buoc thuc su chuyen kho) nen
+    // chi doi trang thai, khong can hoan tra gi - xem VanSaleAdvanceService.reject().
+    @Transactional
+    public VanSaleReturn reject(Long id) {
+        VanSaleReturn ret = findById(id);
+        if (!"DRAFT".equals(ret.getStatus())) {
+            throw ApiException.conflict("Khong the tu choi: phieu dang o trang thai " + ret.getStatus());
+        }
+
+        ret.setStatus("REJECTED");
+        VanSaleReturn saved = vanSaleReturnRepository.save(ret);
+        Branch branch = employeeService.resolveCurrentBranch(saved.getEmployee());
+        inventoryEventPublisher.publish("RETURN_REJECTED", saved.getEmployee().getFullName(),
+                branch == null ? null : branch.getId(), saved.getEmployee().getId(), saved.getDocNumber());
         return saved;
     }
 
