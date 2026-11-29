@@ -1190,3 +1190,44 @@ Tất cả đã test qua API/WebSocket thật, build backend + bundle mobile đ�
 **Đã sửa cả 4 file**: bỏ hẳn kiểu `flexWrap` render-hết-cùng-lúc, đổi sang **1 nút "Chọn khách hàng"** (hiện tên đã chọn hoặc placeholder) → bấm mở **Modal riêng toàn màn hình** chứa ô tìm kiếm (theo tên) + `FlatList` khách hàng **CÓ ẢO HÓA** thật sự (chỉ dựng các dòng đang hiển thị trên màn hình) - chọn xong tự đóng Modal. Màn chính (chọn sản phẩm) không còn bị ảnh hưởng, cuộn/bấm bình thường trở lại.
 
 **Đã test**: build bundle Android qua Metro sạch cho cả 4 file sau khi sửa.
+
+## 🔀 Gộp hẳn "Ứng hàng" vào trang "Xác nhận di chuyển hàng tồn kho" - bỏ trang riêng (2026-11-29, CHƯA COMMIT)
+
+**Yêu cầu**: ban đầu tách 2 Tab (Điều chuyển kho / Ứng hàng) trong cùng 1 trang Xác nhận, nhưng người dùng sau đó yêu cầu bỏ hẳn Tab, gộp thành **1 bảng duy nhất** (có cột "Loại" phân biệt nguồn gốc dữ liệu).
+
+**Đã làm**: xóa hẳn trang `inventory/VanSaleAdvance` (route, menu, breadcrumb). `TransferConfirmation/index.jsx` viết lại hoàn toàn: 1 bảng gộp `InventoryTransfer` (IN_TRANSIT) + `VanSaleAdvance` (DRAFT), cột "Loại" (Tag màu khác nhau), cột "Thông tin"/"Ngày tạo"/"Trạng thái"/"Thao tác" tự đổi nội dung theo đúng Loại của từng dòng. Vẫn giữ WebSocket tự tải lại khi có Ứng hàng mới.
+
+## 🏭 Điều chuyển kho: lọc Kho đi VÀ Kho đến đúng theo Chi nhánh đang chọn (2026-11-29, CHƯA COMMIT)
+
+**Người dùng báo** (2 lần, qua ảnh): dropdown "Kho đi" rồi tới "Kho đến" ở form tạo/sửa phiếu Điều chuyển đều hiện kho của MỌI chi nhánh, không lọc theo Chi nhánh đang chọn ở Header - thiết kế gốc cho phép điều chuyển liên chi nhánh, nhưng người dùng muốn giới hạn chỉ điều chuyển GIỮA các kho trong CÙNG 1 chi nhánh.
+
+**Đã sửa**: `Transfer/index.jsx` - cả `fromWarehouseOptions` và `toWarehouseOptions` đều lọc theo `selectedBranchId`, giữ lại kho đang chọn sẵn khi sửa phiếu (tránh mất option nếu đổi Chi nhánh khác sau đó) - theo đúng cách `GoodsIssue/index.jsx` đã làm trước đây.
+
+## 📦 Bổ sung Kho hư hỏng còn thiếu + thêm lý do "Hàng lỗi/hư hỏng" cho Điều chuyển kho (2026-11-29, CHƯA COMMIT)
+
+**Xác nhận**: tạo Chi nhánh mới tự sinh đúng 3 kho (Main/Van/Hư hỏng) - tính năng có sẵn từ trước (`BranchService.createDefaultWarehouses()`), không phải lỗi. Nhưng 2/3 chi nhánh hiện tại của người dùng được tạo từ TRƯỚC khi tính năng này có Kho hư hỏng, nên thiếu - đã bổ sung thủ công Kho hư hỏng (loại DAMAGE) cho đủ 3 chi nhánh.
+
+**Đã thêm**: option `DAMAGE` ("Hàng lỗi/hư hỏng") vào `REASON_OPTIONS` của `Transfer/index.jsx` (dropdown "Lý do" khi tạo phiếu điều chuyển).
+
+## 🔒 Sidebar không ẩn mục menu theo đúng quyền chi tiết của từng người dùng (2026-11-29, CHƯA COMMIT)
+
+**Người dùng báo** (2 ảnh): tắt quyền truy cập 1 danh mục cho 1 tài khoản qua modal "Phân quyền", nhưng Sidebar của tài khoản đó **vẫn hiện** mục đó như bình thường - chỉ báo lỗi 403 SAU KHI bấm vào, thay vì ẩn hẳn mục đi từ đầu.
+
+**Nguyên nhân**: `AppLayout.jsx` - hàm `buildMenuItems()` dựng cây menu hoàn toàn dựa theo *Role* (ADMIN/SALES_STAFF/WAREHOUSE_MANAGER...), chưa từng gọi `hasPermission()` để kiểm tra quyền chi tiết (`PERM_<page>:<action>`) của riêng từng người dùng.
+
+**Đã sửa**: thêm `ROUTE_PERMISSION_MAP` (route → danh sách mã quyền, khớp 1 trong các mã là đủ hiện) phủ toàn bộ route CATALOG/SALES/INVENTORY/PURCHASE/SYSTEM, cùng `filterMenuByPermission()` (đệ quy, tự bỏ luôn cả nhóm cha nếu rỗng hết con) - áp dụng ở cuối `buildMenuItems()`. **Hệ quả cần biết**: với tài khoản không có sẵn quyền Mua hàng mặc định (vd `WAREHOUSE_MANAGER` theo `PermissionCatalog.defaultCodesForRole()`), cả nhóm menu "Mua hàng" sẽ tự ẩn luôn (không phải lỗi mới phát sinh, mà là hệ quả đúng của việc sửa lần này).
+
+## ❌ Thêm "Từ chối" cho trang Xác nhận di chuyển tồn kho + trang này chỉ còn hàng chờ xử lý (2026-11-29, CHƯA COMMIT)
+
+**Yêu cầu**: trang "Xác nhận di chuyển hàng tồn kho" chỉ nên cho Xem thông tin + Xác nhận/Từ chối; sau khi xử lý xong thì kết quả (Điều chuyển kho) xem lại ở trang "Chuyển hàng tồn kho" chứ không còn nằm ở trang Xác nhận nữa. Kiểm tra lại thấy cả `InventoryTransferController` lẫn `VanSaleAdvanceController` đều CHƯA có endpoint Từ chối/Hủy nào - hỏi rõ phạm vi trước khi làm (áp dụng cho cả 2 loại phiếu hay chỉ Ứng hàng? Tồn kho kho nguồn xử lý sao khi Từ chối phiếu Điều chuyển đang "Đang vận chuyển" - lúc này kho nguồn ĐÃ bị trừ thật từ bước Xác nhận xuất trước đó).
+
+**Đã làm (backend)**:
+- `InventoryTransferService.reject()` + `POST /api/inventory-transfers/{id}/reject`: chỉ cho Từ chối khi đang `IN_TRANSIT`, **hoàn trả lại đúng số lượng vào Kho nguồn** (coi như chưa từng xuất), chuyển trạng thái sang `REJECTED` (giữ lịch sử, không xóa).
+- `VanSaleAdvanceService.reject()` + `POST /api/van-sale-advances/{id}/reject`: chỉ cho Từ chối khi còn `DRAFT` (chưa đụng tới tồn kho, `confirm()` mới là bước chuyển kho thật) nên không cần hoàn trả gì, chỉ đổi trạng thái sang `REJECTED` + bắn realtime `ADVANCE_REJECTED` báo App NVBH (đối xứng với `ADVANCE_CONFIRMED` đã có).
+- Quyền: dùng CHUNG quyền với Xác nhận (`inventory_transfer:confirm_receive` / `van_sale_advance:confirm`) - cùng 1 người/bước quyết định, không tách quyền riêng cho Từ chối.
+
+**Đã làm (frontend)**: `TransferConfirmation/index.jsx` - chỉ còn hiện dòng đang CHỜ xử lý (Điều chuyển: `IN_TRANSIT`; Ứng hàng: `DRAFT`); mỗi dòng có nút **Xem** (cả 2 loại, Modal hiện đúng cột theo Loại) + cặp **Xác nhận/Từ chối**. `Transfer/index.jsx` (trang "Chuyển hàng tồn kho") đã sẵn hiện đủ lịch sử mọi trạng thái từ trước - chỉ cần thêm tag + filter cho `REJECTED`.
+
+**Đã làm (mobile)**: `NotificationContext.js` thêm xử lý `ADVANCE_REJECTED` (thông báo hệ thống "Ứng hàng đã bị từ chối"), đối xứng với `ADVANCE_CONFIRMED`.
+
+**Đã build thử**: backend `mvnw compile` sạch, frontend `npm run build` sạch. Chưa test qua API/giao diện thật, chưa commit/push.
