@@ -1319,3 +1319,25 @@ Tất cả đã test qua API/WebSocket thật, build backend + bundle mobile đ�
 - **Đã dọn sạch toàn bộ dữ liệu test** sau khi xác nhận đúng: xóa hết 116 phiếu test (kèm dòng chi tiết + nhật ký giao dịch tồn kho liên quan), khôi phục lại ĐÚNG số tồn kho gốc trước khi test (đã xác minh lại bằng query - khớp 100% số ban đầu, không còn phiếu test nào sót lại).
 
 **Kết luận**: tính năng Xác nhận/Từ chối hàng loạt hoạt động đúng, tồn kho tính chính xác kể cả khi xử lý số lượng lớn cùng lúc.
+
+## 🏢 User gán được NHIỀU Chi nhánh thay vì chỉ 1 + giới hạn truy cập (2026-11-29)
+
+**Yêu cầu**: 1 user quyền cao (vd Quản lý vùng) có thể quản lý 2-3 chi nhánh cùng lúc, không chỉ 1 - form "Chi nhánh" ở trang Người dùng cần cho chọn nhiều. Làm rõ thêm: user nào được gán chi nhánh nào thì CHỈ được xem/chuyển trong đúng tập đó ở dropdown Header - không bấm chuyển sang chi nhánh khác được, trừ khi là ADMIN (ADMIN luôn xem/chuyển được hết, không đổi).
+
+**Phát hiện quan trọng khi khảo sát**: dropdown "Chi nhánh" ở Header hiện tại (trước khi sửa) **hoàn toàn không giới hạn** - bất kỳ ai đăng nhập (kể cả NVBH) đều chọn được bất kỳ chi nhánh nào, không liên quan gì đến chi nhánh được gán cho tài khoản đó. Đây là lần đầu tiên tính năng này có giới hạn truy cập thật.
+
+**Đã làm (backend)**:
+- `User.branch` (1-1 qua cột `branch_id`) đổi thành `User.branches` (nhiều-nhiều qua bảng mới `user_branch`) - migration `V63` tạo bảng, di chuyển dữ liệu cũ từ `branch_id` sang, rồi xóa hẳn cột `branch_id` (đã xác nhận dữ liệu cũ của `kho01`/`sale01`/`warehouse01` chuyển đúng).
+- **Giữ tương thích ngược thông minh**: thêm 2 hàm `getBranch()`/`setBranch()` trên `User` (lấy/đặt chi nhánh ĐẦU TIÊN trong danh sách) - nhờ vậy TOÀN BỘ code cũ đang đọc `employee.user.branch` (số ít) như `EmployeeService.resolveCurrentBranch()`, `VanSaleAdvanceService`/`VanSaleReturnService.enrichResolvedBranch()`, và mọi nơi ở App/Web đọc `employee.user.branch.id/.name` **không cần sửa gì cả** - vẫn chạy đúng y như trước (vì 1 Nhân viên bán hàng (NVBH) vẫn chỉ cần ĐÚNG 1 chi nhánh làm việc tại 1 thời điểm, khái niệm nhiều chi nhánh chỉ dành cho tài khoản QUẢN LÝ cấp cao hơn).
+- `UserDto.branchId` (Long) → `branchIds` (List\<Long\>); `UserService` lưu toàn bộ danh sách thay vì 1 giá trị.
+- `LoginResponse` thêm field mới `branches` (mảng đầy đủ {id, code, name}) - vẫn giữ `branchCode`/`branchName` cũ (chi nhánh đầu tiên) để không phá AI Chatbot (chỉ hỗ trợ lọc theo 1 chi nhánh).
+- `UserRepository.findByBranchIdAndRole_Code` → `findByBranches_IdAndRole_Code` (query qua bảng trung gian, dùng cho màn chọn salesman của Khung tuyến).
+
+**Đã làm (frontend)**:
+- `Users/index.jsx`: Select "Chi nhánh" đổi sang `mode="multiple"`, cột bảng hiện Tag cho từng chi nhánh.
+- `BranchContext.jsx`: sau khi tải `/branches`, nếu tài khoản đang đăng nhập KHÔNG phải ADMIN thì lọc lại chỉ còn đúng những chi nhánh có trong `user.branches` (lấy từ lúc đăng nhập) - ADMIN vẫn thấy/chọn được hết như cũ. Dropdown Header (`BranchSelector.jsx`) không cần sửa gì vì nó chỉ hiện đúng mảng `branches` từ Context này.
+- `Login/index.jsx` lưu thêm `branches` vào localStorage; `utils/auth.js` thêm `getCurrentUserBranches()`.
+
+**Đã test qua API thật**: login `warehouse01` xác nhận `branches` trả đúng `[{id:2, code:"CN-HN", ...}]`; thử thêm tạm 1 dòng `user_branch` thứ 2 (CN-HCM) rồi login lại - xác nhận JPA `@ManyToMany` load đúng CẢ 2 chi nhánh cùng lúc - đã xóa dòng test ngay sau khi xác nhận, khôi phục lại đúng 1 chi nhánh ban đầu. Build backend + frontend đều sạch, migration V63 chạy thành công trên DB thật (đã xác nhận cột `branch_id` đã bị xóa, bảng `user_branch` có đủ 3 dòng cũ được giữ nguyên).
+
+**Lưu ý phạm vi**: chỉ giới hạn ở dropdown Chi nhánh Header (nơi người dùng trực tiếp chuyển đổi ngữ cảnh xem dữ liệu) - CHƯA chặn thêm ở tầng Backend cho các API khác (vd ai đó vẫn có thể gọi thẳng API với branchId khác nếu cố tình) vì đây là thay đổi lớn hơn nhiều, nằm ngoài yêu cầu hiện tại.
