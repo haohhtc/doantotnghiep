@@ -135,6 +135,24 @@ public class VanSaleAdvanceService {
         return saved;
     }
 
+    // Tu choi khi con DRAFT - chua dung den ton kho (confirm() moi la buoc thuc su chuyen kho) nen
+    // chi doi trang thai, khong can hoan tra gi. Giu REJECTED (khac xoa han) de con lich su, va bao
+    // realtime cho App NVBH biet yeu cau cua minh bi tu choi (doi xung voi ADVANCE_CONFIRMED).
+    @Transactional
+    public VanSaleAdvance reject(Long id) {
+        VanSaleAdvance advance = findById(id);
+        if (!"DRAFT".equals(advance.getStatus())) {
+            throw ApiException.conflict("Khong the tu choi: phieu dang o trang thai " + advance.getStatus());
+        }
+
+        advance.setStatus("REJECTED");
+        VanSaleAdvance saved = vanSaleAdvanceRepository.save(advance);
+        Branch branch = employeeService.resolveCurrentBranch(saved.getEmployee());
+        inventoryEventPublisher.publish("ADVANCE_REJECTED", saved.getEmployee().getFullName(),
+                branch == null ? null : branch.getId(), saved.getEmployee().getId(), saved.getDocNumber());
+        return saved;
+    }
+
     private void applyDto(VanSaleAdvance advance, VanSaleAdvanceDto dto) {
         advance.setDocDate(dto.getDocDate());
         advance.setEmployee(findEmployee(dto.getEmployeeId()));

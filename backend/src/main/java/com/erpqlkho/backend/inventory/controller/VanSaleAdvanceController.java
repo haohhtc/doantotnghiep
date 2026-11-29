@@ -49,6 +49,11 @@ public class VanSaleAdvanceController {
         return ApiResponse.ok("Da duyet phieu ung hang", vanSaleAdvanceService.confirm(id));
     }
 
+    @PostMapping("/{id}/reject")
+    public ApiResponse<VanSaleAdvance> reject(@PathVariable Long id) {
+        return ApiResponse.ok("Da tu choi phieu ung hang", vanSaleAdvanceService.reject(id));
+    }
+
     @DeleteMapping("/{id}")
     public ApiResponse<Void> delete(@PathVariable Long id) {
         vanSaleAdvanceService.delete(id);

@@ -153,9 +153,12 @@ public class SecurityConfig {
                         // GET/POST con lai cua van-sale-advances vi app Van-Sale (NVBH tu tao phieu) dang goi
                         // thang khong qua kiem tra quyen rieng (chi can dang nhap) - xem VanSaleAdvanceController.
                         .requestMatchers(HttpMethod.POST, "/api/van-sale-advances/*/confirm").hasAuthority("PERM_van_sale_advance:confirm")
+                        // Tu choi dung chung quyen voi Xac nhan (cung 1 nguoi/buoc quyet dinh, khong tach quyen rieng).
+                        .requestMatchers(HttpMethod.POST, "/api/van-sale-advances/*/reject").hasAuthority("PERM_van_sale_advance:confirm")
 
                         .requestMatchers(HttpMethod.POST, "/api/inventory-transfers/*/confirm-send").hasAuthority("PERM_inventory_transfer:confirm_send")
                         .requestMatchers(HttpMethod.POST, "/api/inventory-transfers/*/confirm-receive").hasAuthority("PERM_inventory_transfer:confirm_receive")
+                        .requestMatchers(HttpMethod.POST, "/api/inventory-transfers/*/reject").hasAuthority("PERM_inventory_transfer:confirm_receive")
                         .requestMatchers(HttpMethod.GET, "/api/inventory-transfers/**").hasAuthority("PERM_inventory_transfer:view")
                         .requestMatchers(HttpMethod.POST, "/api/inventory-transfers").hasAuthority("PERM_inventory_transfer:create")
                         .requestMatchers(HttpMethod.PUT, "/api/inventory-transfers/*").hasAuthority("PERM_inventory_transfer:edit")

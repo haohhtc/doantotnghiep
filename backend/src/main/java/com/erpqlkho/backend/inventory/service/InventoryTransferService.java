@@ -102,6 +102,24 @@ public class InventoryTransferService {
         return inventoryTransferRepository.save(transfer);
     }
 
+    // Tu choi khi dang "Dang van chuyen" (kho dich tu choi nhan): hoan tra lai dung so luong vao
+    // Kho nguon (coi nhu chua tung xuat - hang van con nam vat ly o kho nguon, chi la da "tru giay
+    // to" luc confirmSend()), tranh ton kho "lo lung" khong thuoc kho nao. Giu REJECTED (khac DRAFT)
+    // de con lich su phieu da bi tu choi, khong xoa hoc.
+    @Transactional
+    public InventoryTransfer reject(Long id) {
+        InventoryTransfer transfer = findById(id);
+        requireStatus(transfer, "IN_TRANSIT", "tu choi");
+
+        for (InventoryTransferItem item : transfer.getItems()) {
+            stockService.increase(item.getProduct(), transfer.getFromWarehouse(), item.getQuantity(),
+                    "INVENTORY_TRANSFER", transfer.getId());
+        }
+
+        transfer.setStatus("REJECTED");
+        return inventoryTransferRepository.save(transfer);
+    }
+
     private void applyDto(InventoryTransfer transfer, InventoryTransferDto dto) {
         if (dto.getFromWarehouseId().equals(dto.getToWarehouseId())) {
             throw ApiException.conflict("Kho di va kho den khong duoc trung nhau");

@@ -77,13 +77,16 @@ export function NotificationProvider({ children }) {
       onConnect: () => {
         client.subscribe('/topic/inventory', (msg) => {
           const { eventType, employeeId: targetEmployeeId, docNumber } = JSON.parse(msg.body);
-          if (eventType !== 'ADVANCE_CONFIRMED') return;
+          if (eventType !== 'ADVANCE_CONFIRMED' && eventType !== 'ADVANCE_REJECTED') return;
           if (Number(targetEmployeeId) !== Number(employeeId)) return;
 
-          const title = 'Ứng hàng đã được xác nhận';
-          const body = docNumber
-            ? `Phiếu ${docNumber} đã được kho xác nhận - tồn kho đã cập nhật.`
-            : 'Phiếu ứng hàng của bạn đã được kho xác nhận.';
+          const isRejected = eventType === 'ADVANCE_REJECTED';
+          const title = isRejected ? 'Ứng hàng đã bị từ chối' : 'Ứng hàng đã được xác nhận';
+          const body = isRejected
+            ? (docNumber ? `Phiếu ${docNumber} đã bị kho từ chối.` : 'Phiếu ứng hàng của bạn đã bị kho từ chối.')
+            : (docNumber
+                ? `Phiếu ${docNumber} đã được kho xác nhận - tồn kho đã cập nhật.`
+                : 'Phiếu ứng hàng của bạn đã được kho xác nhận.');
 
           Notifications.scheduleNotificationAsync({ content: { title, body }, trigger: null }).catch(() => {});
 

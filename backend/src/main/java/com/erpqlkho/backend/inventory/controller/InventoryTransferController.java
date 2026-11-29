@@ -56,6 +56,12 @@ public class InventoryTransferController {
         return ApiResponse.ok("Da xac nhan nhan hang - da cong ton kho dich", inventoryTransferService.confirmReceive(id));
     }
 
+    // Kho dich tu choi nhan hang - hoan tra ton kho nguon, chuyen IN_TRANSIT -> REJECTED.
+    @PostMapping("/{id}/reject")
+    public ApiResponse<InventoryTransfer> reject(@PathVariable Long id) {
+        return ApiResponse.ok("Da tu choi phieu dieu chuyen - da hoan tra ton kho nguon", inventoryTransferService.reject(id));
+    }
+
     @DeleteMapping("/{id}")
     public ApiResponse<Void> delete(@PathVariable Long id) {
         inventoryTransferService.delete(id);
