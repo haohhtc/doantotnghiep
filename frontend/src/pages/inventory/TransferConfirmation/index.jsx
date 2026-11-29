@@ -24,9 +24,19 @@ function statusTag(record) {
   if (record.type === 'TRANSFER') {
     if (record.status === 'CLOSED') return <Tag color="green">Đã nhận hàng</Tag>;
     if (record.status === 'IN_TRANSIT') return <Tag color="blue">Đang vận chuyển</Tag>;
+    if (record.status === 'REJECTED') return <Tag color="red">Đã từ chối</Tag>;
     return <Tag color="gold">Nháp</Tag>;
   }
-  return record.status === 'CLOSED' ? <Tag color="green">Đã duyệt</Tag> : <Tag color="gold">Chờ xác nhận</Tag>;
+  if (record.status === 'CLOSED') return <Tag color="green">Đã duyệt</Tag>;
+  if (record.status === 'REJECTED') return <Tag color="red">Đã từ chối</Tag>;
+  return <Tag color="gold">Chờ xác nhận</Tag>;
+}
+
+// Trang thai con "cho xu ly" theo tung Loai - dung de quyet dinh co hien nut Xac nhan/Tu choi hay
+// khong (chi hien khi dung trang thai nay, du van hien FULL lich su moi trang thai tren bang).
+function isPending(record) {
+  if (record.type === 'TRANSFER') return record.status === 'IN_TRANSIT';
+  return record.status === 'DRAFT';
 }
 
 const advanceDetailColumns = [
@@ -42,17 +52,16 @@ const transferDetailColumns = [
   { title: 'Ghi chú', dataIndex: 'note', key: 'note' },
 ];
 
-// Gop chung "Dieu chuyen kho" (2 kho thuong) + "Ung hang" (App Van-Sale gui yeu cau) vao CHUNG 1
-// bang duy nhat (theo yeu cau nguoi dung - truoc do tach Tab rieng, sau doi lai gop thang khong
-// con Tab nua) - ca 2 deu chung 1 ban chat "cho ai do xac nhan truoc khi ton kho thuc su di
-// chuyen". Cot "Loai" phan biet 2 nguon du lieu khac nhau (InventoryTransfer vs VanSaleAdvance),
-// cac cot con lai (Thong tin/Ngay tao/Thao tac) tu doi noi dung theo dung Loai cua tung dong.
+// Gop chung "Dieu chuyen kho" + "Ung hang" + "Tra hang" (App Van-Sale gui yeu cau) vao CHUNG 1
+// bang duy nhat - ca 3 deu chung 1 ban chat "cho ai do xac nhan truoc khi ton kho thuc su di
+// chuyen". Cot "Loai" phan biet nguon du lieu, cac cot con lai (Thong tin/Ngay tao/Thao tac) tu
+// doi noi dung theo dung Loai cua tung dong.
 //
-// Trang nay CHI la hang doi cho xu ly (Xem + Xac nhan/Tu choi) - Dieu chuyen kho chi hien dong
-// IN_TRANSIT (cho kho dich quyet dinh), Ung hang/Tra hang chi hien dong DRAFT (cho thu kho quyet
-// dinh). Sau khi Xac nhan/Tu choi, dong do bien mat khoi day (doi trang thai, khong con
-// IN_TRANSIT/DRAFT nua) - voi Dieu chuyen kho, ket qua (CLOSED/REJECTED) duoc xem lai o trang
-// "Chuyen hang ton kho" (Transfer/index.jsx) vi do la noi giu lich su day du cua loai nay.
+// Trang nay hien FULL lich su (moi trang thai, khong loc rieng con pending nua - theo yeu cau
+// nguoi dung: sau khi Xac nhan/Tu choi, phieu VAN con hien o day, chi khac la nut Xac nhan/Tu choi
+// bien mat (xem isPending()) - thay vi truoc do loc het phieu da xu ly xong khoi bang. Phieu da xu
+// ly xong cung dong thoi hien o trang "Chuyen hang ton kho" (Transfer/index.jsx) - 2 trang co the
+// trung nhau 1 phan, dung y.
 export default function TransferConfirmationPage() {
   const { selectedBranchId } = useBranch();
   const [transfers, setTransfers] = useState([]);
@@ -73,9 +82,9 @@ export default function TransferConfirmationPage() {
       axiosClient.get('/van-sale-returns', { skipCache: true }),
     ])
       .then(([transfersRes, advancesRes, returnsRes]) => {
-        setTransfers(transfersRes.data.data.filter((t) => t.status === 'IN_TRANSIT'));
-        setAdvances(advancesRes.data.data.filter((a) => a.status === 'DRAFT'));
-        setReturns(returnsRes.data.data.filter((r) => r.status === 'DRAFT'));
+        setTransfers(transfersRes.data.data);
+        setAdvances(advancesRes.data.data);
+        setReturns(returnsRes.data.data);
       })
       .catch((err) => message.error(err.response?.data?.message || 'Không tải được dữ liệu'))
       .finally(() => setLoading(false));
@@ -97,9 +106,13 @@ export default function TransferConfirmationPage() {
       webSocketFactory: () => new SockJS(WS_URL),
       reconnectDelay: 5000,
       onConnect: () => {
+        const REFRESH_EVENTS = [
+          'ADVANCE', 'ADVANCE_CONFIRMED', 'ADVANCE_REJECTED',
+          'RETURN', 'RETURN_CONFIRMED', 'RETURN_REJECTED',
+        ];
         client.subscribe('/topic/inventory', (msg) => {
           const { eventType, branchId } = JSON.parse(msg.body);
-          if (eventType !== 'ADVANCE' && eventType !== 'RETURN') return;
+          if (!REFRESH_EVENTS.includes(eventType)) return;
           if (branchId != null && Number(branchId) !== selectedBranchIdRef.current) return;
           loadDataRef.current();
         });
@@ -217,11 +230,12 @@ export default function TransferConfirmationPage() {
       key: 'actions',
       render: (_, r) => {
         const canDecide =
-          r.type === 'TRANSFER'
+          isPending(r) &&
+          (r.type === 'TRANSFER'
             ? hasPermission('inventory_transfer:confirm_receive')
             : r.type === 'ADVANCE'
               ? hasPermission('van_sale_advance:confirm')
-              : hasPermission('van_sale_return:confirm');
+              : hasPermission('van_sale_return:confirm'));
         const handleConfirm =
           r.type === 'TRANSFER' ? handleConfirmReceive : r.type === 'ADVANCE' ? handleConfirmAdvance : handleConfirmReturn;
         const handleReject =

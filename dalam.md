@@ -1295,3 +1295,11 @@ Tất cả đã test qua API/WebSocket thật, build backend + bundle mobile đ�
 ## ✅ Xác nhận lại: dữ liệu Ứng/Trả hàng KHÔNG mất sau khi xử lý, chỉ chuyển trang (2026-11-29)
 
 **Người dùng hỏi** (kèm ảnh trang "Xác nhận di chuyển" rỗng "No data" sau khi xử lý xong phiếu cuối): lo dữ liệu có bị mất không. Đã kiểm tra trực tiếp trong DB: `TH0006` (REJECTED), `TH0007`/`TH0008` (CLOSED) đều còn nguyên vẹn - **không mất gì cả**, chỉ đúng như thiết kế: trang "Xác nhận di chuyển" CHỈ hiện phiếu đang chờ xử lý nên rỗng là đúng khi không còn phiếu nào pending; 3 phiếu trên giờ hiện đầy đủ ở trang "Chuyển hàng tồn kho" (mục Loại "Trả hàng").
+
+## 🔄 Trang "Xác nhận di chuyển" đổi lại: giữ FULL lịch sử thay vì lọc mất phiếu đã xử lý (2026-11-29)
+
+**Người dùng làm rõ** (sau câu hỏi ở mục trên): KHÔNG phải chỉ hỏi dữ liệu có mất không - mà muốn đổi lại thiết kế: sau khi Xác nhận/Từ chối, phiếu đó **VẪN hiện ở trang "Xác nhận di chuyển"** (với đúng trạng thái mới) **ĐỒNG THỜI** cũng hiện ở trang "Chuyển hàng tồn kho" - chứ không biến mất khỏi trang Xác nhận như thiết kế đã làm lúc trước (lúc đó hiểu lầm ý "trả thông tin về trang Chuyển hàng" là "CHỈ còn ở trang Chuyển hàng, không còn ở trang Xác nhận nữa").
+
+**Đã sửa**: `TransferConfirmationPage` - bỏ hẳn việc lọc trạng thái lúc tải dữ liệu (`loadData()` giờ lấy FULL, không `.filter()` theo status nữa, giống `Transfer/index.jsx`). Thêm hàm `isPending(record)` (Điều chuyển kho: `IN_TRANSIT`; Ứng/Trả hàng: `DRAFT`) - nút Xác nhận/Từ chối CHỈ hiện khi phiếu đang ở đúng trạng thái này, phiếu đã xử lý xong vẫn hiện đầy đủ thông tin + trạng thái mới nhưng không còn 2 nút đó nữa (tránh bấm lại/làm lại). `statusTag()` thêm nhánh `REJECTED` còn thiếu cho Ứng/Trả hàng (trước đó dead code vì trang luôn lọc hết REJECTED, giờ cần hiện đúng). WebSocket nghe thêm `ADVANCE_CONFIRMED/REJECTED`, `RETURN_CONFIRMED/REJECTED` để tự cập nhật trạng thái mới ngay khi xử lý xong ở tab/thiết bị khác.
+
+**Lưu ý hệ quả**: trang "Xác nhận di chuyển" và "Chuyển hàng tồn kho" giờ CÓ THỂ trùng nhau 1 phần dữ liệu (phiếu đã xử lý xong hiện ở cả 2 trang) - đúng theo yêu cầu người dùng, không phải lỗi.
