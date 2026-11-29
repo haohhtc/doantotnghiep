@@ -31,7 +31,9 @@ app:
   cors:
     # Mac dinh cho phep moi IP LAN pho bien (192.168.x.x / 10.x.x.x) + localhost, moi cong - khong
     # can doi bien CORS_ALLOWED_ORIGINS moi lan doi mang Wi-Fi khi test App Van-Sale ban web.
-    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:*,http://127.0.0.1:*,http://192.168.*.*:*,http://10.*.*.*:*}
+    # Them *.trycloudflare.com de Web mo qua Cloudflare Tunnel (quick tunnel, link doi moi moi lan
+    # chay lai cloudflared) cung goi API duoc - khong thi bi chan CORS, dang nhap khong duoc.
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:*,http://127.0.0.1:*,http://192.168.*.*:*,http://10.*.*.*:*,https://*.trycloudflare.com}
 
 springdoc:
   swagger-ui:
