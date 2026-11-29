@@ -1231,3 +1231,21 @@ Tất cả đã test qua API/WebSocket thật, build backend + bundle mobile đ�
 **Đã làm (mobile)**: `NotificationContext.js` thêm xử lý `ADVANCE_REJECTED` (thông báo hệ thống "Ứng hàng đã bị từ chối"), đối xứng với `ADVANCE_CONFIRMED`.
 
 **Đã build thử**: backend `mvnw compile` sạch, frontend `npm run build` sạch. Chưa test qua API/giao diện thật, chưa commit/push.
+
+## 🔄 Backend đang chạy chưa nạp endpoint mới - phát hiện qua test thật + sửa root cause (2026-11-29)
+
+**Người dùng báo** (2 ảnh): bấm "Từ chối" báo `Loi he thong: No static resource api/inventory-transfers/3/reject` và tương tự cho `van-sale-advances/27/reject` - dù code đã thêm endpoint. Nguyên nhân: backend đang chạy là tiến trình CŨ (khởi động từ trước lúc thêm code), chưa restart nên chưa nạp 2 endpoint mới - lỗi "No static resource" là cách Spring Boot báo khi route không khớp bất kỳ Controller nào.
+
+**Thêm 1 lỗi phát sinh khi restart**: lần đầu restart báo `Communications link failure` (MySQL connection refused) dù container Docker `erp-mysql-oltp`/`erp-mysql-dw` vẫn đang chạy bình thường - do `application-dev.yml` đọc `OLTP_DB_PORT`/`DW_DB_PORT` từ biến môi trường (mặc định fallback **3306**), nhưng 2 container that su publish ra port **3308**/**3307** (khai theo file `.env` ở thư mục gốc, chỉ `docker compose` tự đọc, KHÔNG tự có sẵn trong 1 phiên shell mới chạy `mvnw` riêng lẻ). Phải `source ../.env` (export biến) trước khi `mvnw spring-boot:run` thì mới kết nối đúng port.
+
+**Đã xác nhận lại**: `POST /api/inventory-transfers/{id}/reject` và `POST /api/van-sale-advances/{id}/reject` trả về 401 (yêu cầu đăng nhập) thay vì lỗi "No static resource" - đã nạp đúng route.
+
+## 🔁 Ứng hàng Xác nhận/Từ chối xong: hiện lại ở trang "Chuyển hàng tồn kho" + App hiện đúng trạng thái (2026-11-29, CHƯA COMMIT)
+
+**Yêu cầu**: "Ứng hàng từ chối hoặc xác nhận thành công thì trả về Chuyển hàng tồn kho và App, và thông báo trên App."
+
+**Đã làm (Web)**: `Transfer/index.jsx` ("Chuyển hàng tồn kho") giờ gộp thêm Ứng hàng đã xử lý XONG (chỉ `CLOSED`/`REJECTED`, KHÔNG gồm `DRAFT` - "Chờ xác nhận" vẫn chỉ nằm ở trang "Xác nhận di chuyển" như hàng đợi xử lý, tránh trùng 2 nơi) - thêm cột "Loại", nút "Xem" dùng chung Modal kiểu TransferConfirmation (Descriptions + bảng chi tiết riêng theo từng Loại). Thêm WebSocket nghe `ADVANCE_CONFIRMED`/`ADVANCE_REJECTED` để tự tải lại ngay khi trang "Xác nhận di chuyển" (tab/thiết bị khác) vừa xử lý xong, không cần F5. `statusTag()` đổi thành nhận cả `record` (không chỉ `status`) vì cùng mã `CLOSED` nhưng Điều chuyển kho ý nghĩa là "Đã nhận hàng" còn Ứng hàng là "Đã duyệt".
+
+**Đã làm (App)**: `advance-return/index.js` + `[id].js` - thêm nhãn "Đã từ chối" (màu đỏ) cho trạng thái `REJECTED` (trước đó rơi vào nhánh mặc định, hiện nguyên chữ "REJECTED" tiếng Anh và tô màu vàng giống "Chờ xác nhận" - sai). Danh sách lịch sử phiếu trên App (`/api/van-sale-advances` lọc theo đúng nhân viên đang đăng nhập) vốn đã không lọc theo trạng thái nên tự động hiện kết quả mới nhất khi vào lại màn - không cần sửa gì thêm phần tải dữ liệu. Thông báo hệ thống `ADVANCE_REJECTED`/`ADVANCE_CONFIRMED` đã làm ở mục "Thêm Từ chối" phía trên.
+
+**Đã build thử**: backend compile sạch, frontend `npm run build` sạch. Chưa test qua giao diện thật, chưa commit/push.
