@@ -1341,3 +1341,15 @@ Tất cả đã test qua API/WebSocket thật, build backend + bundle mobile đ�
 **Đã test qua API thật**: login `warehouse01` xác nhận `branches` trả đúng `[{id:2, code:"CN-HN", ...}]`; thử thêm tạm 1 dòng `user_branch` thứ 2 (CN-HCM) rồi login lại - xác nhận JPA `@ManyToMany` load đúng CẢ 2 chi nhánh cùng lúc - đã xóa dòng test ngay sau khi xác nhận, khôi phục lại đúng 1 chi nhánh ban đầu. Build backend + frontend đều sạch, migration V63 chạy thành công trên DB thật (đã xác nhận cột `branch_id` đã bị xóa, bảng `user_branch` có đủ 3 dòng cũ được giữ nguyên).
 
 **Lưu ý phạm vi**: chỉ giới hạn ở dropdown Chi nhánh Header (nơi người dùng trực tiếp chuyển đổi ngữ cảnh xem dữ liệu) - CHƯA chặn thêm ở tầng Backend cho các API khác (vd ai đó vẫn có thể gọi thẳng API với branchId khác nếu cố tình) vì đây là thay đổi lớn hơn nhiều, nằm ngoài yêu cầu hiện tại.
+
+## 🔍 tv2 báo lỗi "Đơn vị tính Cái không thuộc nhóm quy đổi" khi tạo Đơn hàng bán cho CT002 (2026-11-29)
+
+**Người dùng báo**: tv2 gặp lỗi khi chọn ĐVT "Cái" cho sản phẩm CT002 lúc Thêm dòng sản phẩm, còn người dùng (chủ máy) test cùng sản phẩm thì không gặp - hỏi tại sao.
+
+**Đã điều tra và xác nhận KHÔNG phải lỗi code**: CT002 hiện thuộc nhóm quy đổi "Custas: hộp 6 gói, thùng 16 hộp" - nhóm này chỉ có đúng 3 ĐVT Gói/Hộp/Thùng, không có "Cái". `UomConversionService.factorOf()` validate đúng theo dữ liệu thật trong DB lúc Lưu đơn - báo lỗi là chính xác.
+
+**Nguyên nhân thật sự gây khác biệt giữa 2 người**: `frontend/src/utils/uom.js` cache danh sách ĐVT hợp lệ của mỗi nhóm quy đổi (`groupCache`) theo kiểu "chỉ gọi API 1 lần/tab, giữ MÃI MÃI không bao giờ hết hạn". Nếu tab của tv2 đã mở từ trước lúc CT002 được gán lại nhóm quy đổi (hoặc nhóm bị sửa bớt ĐVT), dropdown bên đó vẫn hiện "Cái" như dữ liệu cũ đã cache - trong khi tab của người dùng mở mới hơn nên chỉ thấy đúng 3 ĐVT hiện tại. Server luôn là nguồn sự thật cuối (nên dù dropdown Frontend sai, Backend vẫn chặn đúng lúc Lưu) - nhưng trải nghiệm gây khó hiểu.
+
+**Đã sửa**: thêm TTL 2 phút cho `groupCache` (giống `axiosClient.js` đã làm cho cache GET chung) - tự làm mới sau 2 phút thay vì giữ mãi mãi, không cần người dùng tự F5 lại trang. Dùng chung 1 file nên tự động áp dụng cho cả 4 trang đang gọi `fetchUomOptions()`: Đơn hàng bán, Yêu cầu bán hàng, Trả hàng khách, Phiếu nhập kho khác.
+
+**Cách xử lý ngay cho tv2** (không cần đợi deploy lại): F5 tải lại tab đang mở là đủ, cache chỉ nằm trong bộ nhớ JS của tab đó.
