@@ -8,9 +8,10 @@ import { BASE_URL } from '../api/client';
 const WS_URL = BASE_URL.replace(/^http/, 'ws') + '/ws-native';
 const NOTIF_MAX = 30;
 
-// Bao cho App khi phieu Ung hang CUA DUNG NVBH nay vua duoc thu kho xac nhan tren Web
-// (eventType=ADVANCE_CONFIRMED, kem employeeId - xem InventoryEventPublisher/VanSaleAdvanceService
-// o backend). Noi qua /ws-native (native WebSocket, KHONG qua SockJS vi sockjs-client phu thuoc
+// Bao cho App khi phieu Ung hang / Tra hang CUA DUNG NVBH nay vua duoc thu kho Xac nhan/Tu choi
+// tren Web (eventType=ADVANCE_CONFIRMED/ADVANCE_REJECTED/RETURN_CONFIRMED/RETURN_REJECTED, kem
+// employeeId - xem InventoryEventPublisher/VanSaleAdvanceService/VanSaleReturnService o backend).
+// Noi qua /ws-native (native WebSocket, KHONG qua SockJS vi sockjs-client phu thuoc
 // API trinh duyet, khong chay duoc trong React Native) - cung 1 broker "/topic/inventory" voi Web.
 // Hien thong bao he thong kieu Android (local notification qua expo-notifications - chay duoc
 // trong Expo Go, khong can dev build) + luu 1 danh sach xem lai trong Header "Tổng quan".
@@ -75,18 +76,22 @@ export function NotificationProvider({ children }) {
       brokerURL: WS_URL,
       reconnectDelay: 5000,
       onConnect: () => {
+        const ADVANCE_EVENTS = ['ADVANCE_CONFIRMED', 'ADVANCE_REJECTED'];
+        const RETURN_EVENTS = ['RETURN_CONFIRMED', 'RETURN_REJECTED'];
         client.subscribe('/topic/inventory', (msg) => {
           const { eventType, employeeId: targetEmployeeId, docNumber } = JSON.parse(msg.body);
-          if (eventType !== 'ADVANCE_CONFIRMED' && eventType !== 'ADVANCE_REJECTED') return;
+          if (![...ADVANCE_EVENTS, ...RETURN_EVENTS].includes(eventType)) return;
           if (Number(targetEmployeeId) !== Number(employeeId)) return;
 
-          const isRejected = eventType === 'ADVANCE_REJECTED';
-          const title = isRejected ? 'Ứng hàng đã bị từ chối' : 'Ứng hàng đã được xác nhận';
+          const isReturn = RETURN_EVENTS.includes(eventType);
+          const isRejected = eventType.endsWith('_REJECTED');
+          const label = isReturn ? 'Trả hàng' : 'Ứng hàng';
+          const title = isRejected ? `${label} đã bị từ chối` : `${label} đã được xác nhận`;
           const body = isRejected
-            ? (docNumber ? `Phiếu ${docNumber} đã bị kho từ chối.` : 'Phiếu ứng hàng của bạn đã bị kho từ chối.')
+            ? (docNumber ? `Phiếu ${docNumber} đã bị kho từ chối.` : `Phiếu ${label.toLowerCase()} của bạn đã bị kho từ chối.`)
             : (docNumber
                 ? `Phiếu ${docNumber} đã được kho xác nhận - tồn kho đã cập nhật.`
-                : 'Phiếu ứng hàng của bạn đã được kho xác nhận.');
+                : `Phiếu ${label.toLowerCase()} của bạn đã được kho xác nhận.`);
 
           Notifications.scheduleNotificationAsync({ content: { title, body }, trigger: null }).catch(() => {});
 

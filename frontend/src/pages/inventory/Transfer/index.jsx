@@ -25,16 +25,18 @@ function reasonLabel(code) {
   return REASON_OPTIONS.find((o) => o.value === code)?.label || code;
 }
 
-const TYPE_LABEL = { TRANSFER: 'Điều chuyển kho', ADVANCE: 'Ứng hàng' };
+const TYPE_LABEL = { TRANSFER: 'Điều chuyển kho', ADVANCE: 'Ứng hàng', RETURN: 'Trả hàng' };
 const TYPE_FILTER_OPTIONS = [
   { value: 'TRANSFER', label: 'Điều chuyển kho' },
   { value: 'ADVANCE', label: 'Ứng hàng' },
+  { value: 'RETURN', label: 'Trả hàng' },
 ];
+const TYPE_COLOR = { TRANSFER: 'purple', ADVANCE: 'cyan', RETURN: 'orange' };
 
-// Dieu chuyen kho va Ung hang dung CHUNG 1 bo ma trang thai (DRAFT/CLOSED/REJECTED) nhung CLOSED
-// mang y nghia khac nhau ("Da nhan hang" vs "Da duyet") nen statusTag phai biet "Loai" cua dong.
+// Dieu chuyen kho, Ung hang, Tra hang dung CHUNG 1 bo ma trang thai (DRAFT/CLOSED/REJECTED) nhung
+// CLOSED mang y nghia khac nhau ("Da nhan hang" vs "Da duyet") nen statusTag phai biet "Loai" cua dong.
 function statusTag(record) {
-  if (record.type === 'ADVANCE') {
+  if (record.type === 'ADVANCE' || record.type === 'RETURN') {
     if (record.status === 'CLOSED') return <Tag color="green">Đã duyệt</Tag>;
     if (record.status === 'REJECTED') return <Tag color="red">Đã từ chối</Tag>;
     return <Tag color="gold">Chờ xác nhận</Tag>;
@@ -61,6 +63,7 @@ export default function TransferPage() {
   const { selectedBranchId } = useBranch();
   const [transfers, setTransfers] = useState([]);
   const [advances, setAdvances] = useState([]);
+  const [returns, setReturns] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
   const [products, setProducts] = useState([]);
   const [employees, setEmployees] = useState([]);
@@ -98,22 +101,24 @@ export default function TransferPage() {
     // can, tranh 403 lam fail ca Promise.all doi voi SALES_STAFF (chi xem).
     const requests = [
       axiosClient.get('/inventory-transfers'),
-      // skipCache: ket qua Ung hang (Xac nhan/Tu choi) co the vua xay ra o trang "Xac nhan di
+      // skipCache: ket qua Ung/Tra hang (Xac nhan/Tu choi) co the vua xay ra o trang "Xac nhan di
       // chuyen" (tab/thiet bi khac) - luon lay du lieu moi nhat, khong dung cache GET 2 phut.
       axiosClient.get('/van-sale-advances', { skipCache: true }),
+      axiosClient.get('/van-sale-returns', { skipCache: true }),
       axiosClient.get('/warehouses'),
       axiosClient.get('/products'),
     ];
     if (hasPermission('inventory_transfer:create') || hasPermission('inventory_transfer:edit')) requests.push(axiosClient.get('/users'));
 
     Promise.all(requests)
-      .then(([transfersRes, advancesRes, warehousesRes, productsRes, usersRes]) => {
+      .then(([transfersRes, advancesRes, returnsRes, warehousesRes, productsRes, usersRes]) => {
         setTransfers(transfersRes.data.data);
-        // Chi hien Ung hang da XU LY XONG (Da duyet/Da tu choi) - dong con "Cho xac nhan" (DRAFT)
-        // van chi nam o trang "Xac nhan di chuyen hang ton kho" (hang doi cho xu ly), tranh hien
-        // trung 1 phieu o ca 2 trang cung luc. Thu tu hien thi (moi nhat len dau) xu ly rieng khi
-        // gop 2 mang thanh "combined" ben duoi, khong sap o day nua.
+        // Chi hien Ung hang/Tra hang da XU LY XONG (Da duyet/Da tu choi) - dong con "Cho xac nhan"
+        // (DRAFT) van chi nam o trang "Xac nhan di chuyen hang ton kho" (hang doi cho xu ly),
+        // tranh hien trung 1 phieu o ca 2 trang cung luc. Thu tu hien thi (moi nhat len dau) xu ly
+        // rieng khi gop cac mang thanh "combined" ben duoi, khong sap o day nua.
         setAdvances(advancesRes.data.data.filter((a) => a.status === 'CLOSED' || a.status === 'REJECTED'));
+        setReturns(returnsRes.data.data.filter((r) => r.status === 'CLOSED' || r.status === 'REJECTED'));
         setWarehouses(warehousesRes.data.data);
         setProducts(productsRes.data.data);
         if (usersRes) setEmployees(usersRes.data.data);
@@ -138,9 +143,10 @@ export default function TransferPage() {
       webSocketFactory: () => new SockJS(WS_URL),
       reconnectDelay: 5000,
       onConnect: () => {
+        const REFRESH_EVENTS = ['ADVANCE_CONFIRMED', 'ADVANCE_REJECTED', 'RETURN_CONFIRMED', 'RETURN_REJECTED'];
         client.subscribe('/topic/inventory', (msg) => {
           const { eventType, branchId } = JSON.parse(msg.body);
-          if (eventType !== 'ADVANCE_CONFIRMED' && eventType !== 'ADVANCE_REJECTED') return;
+          if (!REFRESH_EVENTS.includes(eventType)) return;
           if (branchId != null && Number(branchId) !== selectedBranchIdRef.current) return;
           loadDataRef.current();
         });
@@ -157,14 +163,15 @@ export default function TransferPage() {
   const combined = [
     ...transfers.map((t) => ({ ...t, type: 'TRANSFER', key: `T-${t.id}` })),
     ...advances.map((a) => ({ ...a, type: 'ADVANCE', key: `A-${a.id}` })),
+    ...returns.map((r) => ({ ...r, type: 'RETURN', key: `R-${r.id}` })),
   ].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
 
   // Dieu chuyen kho loc theo Kho DI thuoc Chi nhanh dang chon o Header (buoc "kho nguon xac nhan
-  // xuat" dien ra o chinh trang nay). Ung hang loc theo chi nhanh cua NVBH (backend tu "patch"
-  // employee.user.branch - xem VanSaleAdvanceService.enrichResolvedBranch()).
+  // xuat" dien ra o chinh trang nay). Ung hang/Tra hang loc theo chi nhanh cua NVBH (backend tu
+  // "patch" employee.user.branch - xem VanSaleAdvanceService/VanSaleReturnService.enrichResolvedBranch()).
   const filteredData = combined.filter((r) => {
     if (r.type === 'TRANSFER' && selectedBranchId && r.fromWarehouse?.branch?.id !== selectedBranchId) return false;
-    if (r.type === 'ADVANCE' && selectedBranchId && r.employee?.user?.branch?.id !== selectedBranchId) return false;
+    if (r.type !== 'TRANSFER' && selectedBranchId && r.employee?.user?.branch?.id !== selectedBranchId) return false;
     if (filterValues.type && r.type !== filterValues.type) return false;
     if (filterValues.status && r.status !== filterValues.status) return false;
     const keyword = searchText.trim().toLowerCase();
@@ -265,7 +272,7 @@ export default function TransferPage() {
     {
       title: 'Loại',
       key: 'type',
-      render: (_, r) => <Tag color={r.type === 'TRANSFER' ? 'purple' : 'cyan'}>{TYPE_LABEL[r.type]}</Tag>,
+      render: (_, r) => <Tag color={TYPE_COLOR[r.type]}>{TYPE_LABEL[r.type]}</Tag>,
     },
     { title: 'Số phiếu', dataIndex: 'docNumber', key: 'docNumber' },
     { title: 'Ngày chứng từ', key: 'docDate', render: (_, r) => (r.type === 'TRANSFER' ? r.docDate : (r.createdAt ? new Date(r.createdAt).toLocaleString('vi-VN') : '-')) },
@@ -509,7 +516,7 @@ export default function TransferPage() {
             />
           </>
         )}
-        {viewRecord && viewRecord.type === 'ADVANCE' && (
+        {viewRecord && (viewRecord.type === 'ADVANCE' || viewRecord.type === 'RETURN') && (
           <>
             <Descriptions column={2} bordered size="small" style={{ marginBottom: 16 }}>
               <Descriptions.Item label="Số phiếu">{viewRecord.docNumber}</Descriptions.Item>

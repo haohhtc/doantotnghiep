@@ -12,11 +12,13 @@ const WS_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080/api'
 
 const { Title } = Typography;
 
-const TYPE_LABEL = { TRANSFER: 'Điều chuyển kho', ADVANCE: 'Ứng hàng' };
+const TYPE_LABEL = { TRANSFER: 'Điều chuyển kho', ADVANCE: 'Ứng hàng', RETURN: 'Trả hàng' };
 const TYPE_FILTER_OPTIONS = [
   { value: 'TRANSFER', label: 'Điều chuyển kho' },
   { value: 'ADVANCE', label: 'Ứng hàng' },
+  { value: 'RETURN', label: 'Trả hàng' },
 ];
+const TYPE_COLOR = { TRANSFER: 'purple', ADVANCE: 'cyan', RETURN: 'orange' };
 
 function statusTag(record) {
   if (record.type === 'TRANSFER') {
@@ -47,14 +49,15 @@ const transferDetailColumns = [
 // cac cot con lai (Thong tin/Ngay tao/Thao tac) tu doi noi dung theo dung Loai cua tung dong.
 //
 // Trang nay CHI la hang doi cho xu ly (Xem + Xac nhan/Tu choi) - Dieu chuyen kho chi hien dong
-// IN_TRANSIT (cho kho dich quyet dinh), Ung hang chi hien dong DRAFT (cho thu kho quyet dinh).
-// Sau khi Xac nhan/Tu choi, dong do bien mat khoi day (doi trang thai, khong con IN_TRANSIT/DRAFT
-// nua) - voi Dieu chuyen kho, ket qua (CLOSED/REJECTED) duoc xem lai o trang "Chuyen hang ton kho"
-// (Transfer/index.jsx) vi do la noi giu lich su day du cua loai nay.
+// IN_TRANSIT (cho kho dich quyet dinh), Ung hang/Tra hang chi hien dong DRAFT (cho thu kho quyet
+// dinh). Sau khi Xac nhan/Tu choi, dong do bien mat khoi day (doi trang thai, khong con
+// IN_TRANSIT/DRAFT nua) - voi Dieu chuyen kho, ket qua (CLOSED/REJECTED) duoc xem lai o trang
+// "Chuyen hang ton kho" (Transfer/index.jsx) vi do la noi giu lich su day du cua loai nay.
 export default function TransferConfirmationPage() {
   const { selectedBranchId } = useBranch();
   const [transfers, setTransfers] = useState([]);
   const [advances, setAdvances] = useState([]);
+  const [returns, setReturns] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchText, setSearchText] = useState('');
   const [filterValues, setFilterValues] = useState({});
@@ -67,10 +70,12 @@ export default function TransferConfirmationPage() {
       // skipCache: giao dich tao o App (thiet bi khac) khong lam tab Web nay tu xoa cache GET 2
       // phut (axiosClient.js chi tu xoa khi CHINH tab goi POST/PUT) - luon lay du lieu moi nhat.
       axiosClient.get('/van-sale-advances', { skipCache: true }),
+      axiosClient.get('/van-sale-returns', { skipCache: true }),
     ])
-      .then(([transfersRes, advancesRes]) => {
+      .then(([transfersRes, advancesRes, returnsRes]) => {
         setTransfers(transfersRes.data.data.filter((t) => t.status === 'IN_TRANSIT'));
         setAdvances(advancesRes.data.data.filter((a) => a.status === 'DRAFT'));
+        setReturns(returnsRes.data.data.filter((r) => r.status === 'DRAFT'));
       })
       .catch((err) => message.error(err.response?.data?.message || 'Không tải được dữ liệu'))
       .finally(() => setLoading(false));
@@ -80,9 +85,9 @@ export default function TransferConfirmationPage() {
     loadData();
   }, []);
 
-  // Realtime: App tao yeu cau Ung hang moi (VanSaleAdvanceService.create()) se phat tin hieu
-  // eventType=ADVANCE qua /topic/inventory - nghe va tu goi lai loadData(), khong can F5. Loc dung
-  // branchId cua Chi nhanh dang chon o Header (xem InventoryEventPublisher o backend).
+  // Realtime: App tao yeu cau Ung hang/Tra hang moi (VanSaleAdvanceService/VanSaleReturnService.
+  // create()) se phat tin hieu eventType=ADVANCE/RETURN qua /topic/inventory - nghe va tu goi lai
+  // loadData(), khong can F5. Loc dung branchId cua Chi nhanh dang chon o Header.
   const loadDataRef = useRef(loadData);
   loadDataRef.current = loadData;
   const selectedBranchIdRef = useRef(selectedBranchId);
@@ -94,7 +99,7 @@ export default function TransferConfirmationPage() {
       onConnect: () => {
         client.subscribe('/topic/inventory', (msg) => {
           const { eventType, branchId } = JSON.parse(msg.body);
-          if (eventType !== 'ADVANCE') return;
+          if (eventType !== 'ADVANCE' && eventType !== 'RETURN') return;
           if (branchId != null && Number(branchId) !== selectedBranchIdRef.current) return;
           loadDataRef.current();
         });
@@ -104,19 +109,21 @@ export default function TransferConfirmationPage() {
     return () => client.deactivate();
   }, []);
 
-  // Gop roi sap lai theo DUNG thoi gian tao thuc te (createdAt) - khong de nguyen 2 khoi rieng
-  // (het Dieu chuyen kho roi moi toi Ung hang) vi nhu vay 1 yeu cau moi gui van bi "ket" o cuoi,
-  // duoi het cac phieu cua loai kia du cu hon that.
+  // Gop roi sap lai theo DUNG thoi gian tao thuc te (createdAt) - khong de nguyen cac khoi rieng
+  // (het Dieu chuyen kho roi moi toi Ung hang/Tra hang) vi nhu vay 1 yeu cau moi gui van bi "ket"
+  // o cuoi, duoi het cac phieu cua loai khac du cu hon that.
   const combined = [
     ...transfers.map((t) => ({ ...t, type: 'TRANSFER', key: `T-${t.id}` })),
     ...advances.map((a) => ({ ...a, type: 'ADVANCE', key: `A-${a.id}` })),
+    ...returns.map((r) => ({ ...r, type: 'RETURN', key: `R-${r.id}` })),
   ].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
 
-  // Dieu chuyen kho loc theo Kho DEN (buoc "kho dich xac nhan"), Ung hang loc theo chi nhanh cua
-  // NVBH (backend tu "patch" employee.user.branch - xem VanSaleAdvanceService.enrichResolvedBranch()).
+  // Dieu chuyen kho loc theo Kho DEN (buoc "kho dich xac nhan"), Ung hang/Tra hang loc theo chi
+  // nhanh cua NVBH (backend tu "patch" employee.user.branch - xem VanSaleAdvanceService/
+  // VanSaleReturnService.enrichResolvedBranch()).
   const filteredData = combined.filter((r) => {
     if (r.type === 'TRANSFER' && selectedBranchId && r.toWarehouse?.branch?.id !== selectedBranchId) return false;
-    if (r.type === 'ADVANCE' && selectedBranchId && r.employee?.user?.branch?.id !== selectedBranchId) return false;
+    if (r.type !== 'TRANSFER' && selectedBranchId && r.employee?.user?.branch?.id !== selectedBranchId) return false;
     if (filterValues.type && r.type !== filterValues.type) return false;
     const keyword = searchText.trim().toLowerCase();
     if (!keyword) return true;
@@ -163,11 +170,31 @@ export default function TransferConfirmationPage() {
       .catch((err) => message.error(err.response?.data?.message || 'Từ chối thất bại'));
   }
 
+  function handleConfirmReturn(record) {
+    axiosClient
+      .post(`/van-sale-returns/${record.id}/confirm`)
+      .then(() => {
+        message.success('Đã xác nhận trả hàng - đã chuyển tồn kho');
+        loadData();
+      })
+      .catch((err) => message.error(err.response?.data?.message || 'Xác nhận thất bại'));
+  }
+
+  function handleRejectReturn(record) {
+    axiosClient
+      .post(`/van-sale-returns/${record.id}/reject`)
+      .then(() => {
+        message.success('Đã từ chối phiếu trả hàng');
+        loadData();
+      })
+      .catch((err) => message.error(err.response?.data?.message || 'Từ chối thất bại'));
+  }
+
   const columns = [
     {
       title: 'Loại',
       key: 'type',
-      render: (_, r) => <Tag color={r.type === 'TRANSFER' ? 'purple' : 'cyan'}>{TYPE_LABEL[r.type]}</Tag>,
+      render: (_, r) => <Tag color={TYPE_COLOR[r.type]}>{TYPE_LABEL[r.type]}</Tag>,
     },
     { title: 'Số phiếu', dataIndex: 'docNumber', key: 'docNumber' },
     {
@@ -189,10 +216,32 @@ export default function TransferConfirmationPage() {
       title: 'Thao tác',
       key: 'actions',
       render: (_, r) => {
-        const isTransfer = r.type === 'TRANSFER';
-        const canDecide = isTransfer
-          ? hasPermission('inventory_transfer:confirm_receive')
-          : hasPermission('van_sale_advance:confirm');
+        const canDecide =
+          r.type === 'TRANSFER'
+            ? hasPermission('inventory_transfer:confirm_receive')
+            : r.type === 'ADVANCE'
+              ? hasPermission('van_sale_advance:confirm')
+              : hasPermission('van_sale_return:confirm');
+        const handleConfirm =
+          r.type === 'TRANSFER' ? handleConfirmReceive : r.type === 'ADVANCE' ? handleConfirmAdvance : handleConfirmReturn;
+        const handleReject =
+          r.type === 'TRANSFER' ? handleRejectTransfer : r.type === 'ADVANCE' ? handleRejectAdvance : handleRejectReturn;
+        const confirmTitle =
+          r.type === 'TRANSFER'
+            ? 'Xác nhận đã nhận hàng tại kho đích?'
+            : r.type === 'ADVANCE'
+              ? 'Xác nhận phiếu ứng hàng này?'
+              : 'Xác nhận phiếu trả hàng này?';
+        const confirmDesc =
+          r.type === 'TRANSFER'
+            ? 'Sau khi xác nhận sẽ cộng vào tồn kho đích và không thể hoàn tác.'
+            : r.type === 'ADVANCE'
+              ? 'Sau khi xác nhận sẽ chuyển tồn kho Main sang Van và cộng vào Kho NVBH, không thể hoàn tác.'
+              : 'Sau khi xác nhận sẽ chuyển tồn kho Van sang Main và trừ Kho NVBH, không thể hoàn tác.';
+        const rejectDesc =
+          r.type === 'TRANSFER'
+            ? 'Phiếu sẽ chuyển sang Đã từ chối, tồn kho sẽ được hoàn trả lại kho nguồn.'
+            : 'Phiếu sẽ chuyển sang Đã từ chối, nhân viên sẽ nhận được thông báo.';
         return (
           <Space>
             <Button icon={<EyeOutlined />} onClick={() => setViewRecord(r)}>
@@ -200,28 +249,12 @@ export default function TransferConfirmationPage() {
             </Button>
             {canDecide ? (
               <>
-                <Popconfirm
-                  title={isTransfer ? 'Xác nhận đã nhận hàng tại kho đích?' : 'Xác nhận phiếu ứng hàng này?'}
-                  description={
-                    isTransfer
-                      ? 'Sau khi xác nhận sẽ cộng vào tồn kho đích và không thể hoàn tác.'
-                      : 'Sau khi xác nhận sẽ chuyển tồn kho Main sang Van và cộng vào Kho NVBH, không thể hoàn tác.'
-                  }
-                  onConfirm={() => (isTransfer ? handleConfirmReceive(r) : handleConfirmAdvance(r))}
-                >
+                <Popconfirm title={confirmTitle} description={confirmDesc} onConfirm={() => handleConfirm(r)}>
                   <Button icon={<CheckOutlined />} type="primary" ghost>
                     Xác nhận
                   </Button>
                 </Popconfirm>
-                <Popconfirm
-                  title="Từ chối phiếu này?"
-                  description={
-                    isTransfer
-                      ? 'Phiếu sẽ chuyển sang Đã từ chối, tồn kho sẽ được hoàn trả lại kho nguồn.'
-                      : 'Phiếu sẽ chuyển sang Đã từ chối, nhân viên sẽ nhận được thông báo.'
-                  }
-                  onConfirm={() => (isTransfer ? handleRejectTransfer(r) : handleRejectAdvance(r))}
-                >
+                <Popconfirm title="Từ chối phiếu này?" description={rejectDesc} onConfirm={() => handleReject(r)}>
                   <Button icon={<CloseOutlined />} danger ghost>
                     Từ chối
                   </Button>
@@ -294,7 +327,7 @@ export default function TransferConfirmationPage() {
             />
           </>
         )}
-        {viewRecord && viewRecord.type === 'ADVANCE' && (
+        {viewRecord && (viewRecord.type === 'ADVANCE' || viewRecord.type === 'RETURN') && (
           <>
             <Descriptions column={2} bordered size="small" style={{ marginBottom: 16 }}>
               <Descriptions.Item label="Số phiếu">{viewRecord.docNumber}</Descriptions.Item>

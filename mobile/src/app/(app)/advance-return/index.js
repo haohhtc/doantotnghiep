@@ -12,9 +12,9 @@ const STATUS_LABEL = {
 };
 
 // Lich su phieu Ung hang / Tra hang (yeu cau tv2, giong anh tham khao "Danh sach phieu ung/tra
-// hang"). Tra hang: app tu tao+tu xac nhan ngay trong 1 lan (chi 1 NVBH thao tac, khong can nguoi
-// khac duyet) nen phieu se la "Da duyet" ngay. Ung hang: app CHI tao phieu (DRAFT = "Cho xac
-// nhan") - phai cho thu kho xac nhan tren Web (trang "Ung hang") moi chuyen thanh "Da duyet".
+// hang"). Ca 2 loai deu dung CHUNG 1 mo hinh: app CHI tao phieu (DRAFT = "Cho xac nhan") - phai
+// cho thu kho Xac nhan/Tu choi tren Web (trang "Xac nhan di chuyen hang ton kho") moi chuyen
+// thanh "Da duyet"/"Da tu choi" - xem VanSaleAdvanceService/VanSaleReturnService o backend.
 export default function AdvanceReturnHistory() {
   const { session } = useSession();
   const employee = session?.employee;

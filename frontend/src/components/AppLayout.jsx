@@ -181,7 +181,7 @@ const ROUTE_PERMISSION_MAP = {
   '/inventory/goods-issue': ['goods_issue:view'],
   '/inventory/stock-receipt': ['stock_receipt:view'],
   '/inventory/transfer': ['inventory_transfer:view'],
-  '/inventory/transfer-confirmation': ['inventory_transfer:view', 'van_sale_advance:view'],
+  '/inventory/transfer-confirmation': ['inventory_transfer:view', 'van_sale_advance:view', 'van_sale_return:view'],
   '/inventory/stock-counting': ['stock_take:view'],
 
   '/purchase/purchase-request': ['purchase_request:view'],

@@ -94,23 +94,16 @@ export default function NewAdvanceReturn() {
     setError(null);
     const endpoint = mode === 'advance' ? '/api/van-sale-advances' : '/api/van-sale-returns';
     try {
-      const createRes = await apiClient.post(endpoint, {
+      await apiClient.post(endpoint, {
         docDate: new Date().toISOString().slice(0, 10),
         employeeId: employee.id,
         items,
       });
-      if (mode === 'advance') {
-        // Ung hang: CHI tao phieu (DRAFT = "Cho xac nhan"), KHONG tu goi /confirm nua - phai cho
-        // thu kho xac nhan tren Web (trang "Ung hang") moi thuc su chuyen ton kho Main->Van + cong
-        // Kho NVBH. Tra hang van giu nguyen tu xac nhan nhu truoc (xem nhanh else ben duoi).
-        Alert.alert('Đã gửi yêu cầu', 'Phiếu ứng hàng đang chờ kho xác nhận.', [
-          { text: 'OK', onPress: () => router.back() },
-        ]);
-      } else {
-        const docId = createRes.data.data.id;
-        await apiClient.post(`${endpoint}/${docId}/confirm`);
-        router.back();
-      }
+      // Ca Ung hang lan Tra hang gio deu CHI tao phieu (DRAFT = "Cho xac nhan"), KHONG tu goi
+      // /confirm nua - phai cho thu kho xac nhan/tu choi tren Web (trang "Xac nhan di chuyen hang
+      // ton kho") moi thuc su chuyen ton kho - xem VanSaleReturnService/VanSaleAdvanceService.
+      const title = mode === 'advance' ? 'Phiếu ứng hàng đang chờ kho xác nhận.' : 'Phiếu trả hàng đang chờ kho xác nhận.';
+      Alert.alert('Đã gửi yêu cầu', title, [{ text: 'OK', onPress: () => router.back() }]);
     } catch (e) {
       setError(errorMessage(e));
     } finally {
