@@ -108,11 +108,17 @@ export default function TransferPage() {
 
     Promise.all(requests)
       .then(([transfersRes, advancesRes, warehousesRes, productsRes, usersRes]) => {
-        setTransfers(transfersRes.data.data);
+        // Backend findAll() tra ve theo id tang dan (thu tu tao) - sap lai moi nhat len dau de
+        // phieu vua tao/xu ly xong nam ngay Trang 1 thay vi roi xuong cuoi danh sach.
+        setTransfers([...transfersRes.data.data].sort((a, b) => b.id - a.id));
         // Chi hien Ung hang da XU LY XONG (Da duyet/Da tu choi) - dong con "Cho xac nhan" (DRAFT)
         // van chi nam o trang "Xac nhan di chuyen hang ton kho" (hang doi cho xu ly), tranh hien
         // trung 1 phieu o ca 2 trang cung luc.
-        setAdvances(advancesRes.data.data.filter((a) => a.status === 'CLOSED' || a.status === 'REJECTED'));
+        setAdvances(
+          advancesRes.data.data
+            .filter((a) => a.status === 'CLOSED' || a.status === 'REJECTED')
+            .sort((a, b) => b.id - a.id)
+        );
         setWarehouses(warehousesRes.data.data);
         setProducts(productsRes.data.data);
         if (usersRes) setEmployees(usersRes.data.data);

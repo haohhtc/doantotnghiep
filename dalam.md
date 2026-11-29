@@ -1249,3 +1249,9 @@ Tất cả đã test qua API/WebSocket thật, build backend + bundle mobile đ�
 **Đã làm (App)**: `advance-return/index.js` + `[id].js` - thêm nhãn "Đã từ chối" (màu đỏ) cho trạng thái `REJECTED` (trước đó rơi vào nhánh mặc định, hiện nguyên chữ "REJECTED" tiếng Anh và tô màu vàng giống "Chờ xác nhận" - sai). Danh sách lịch sử phiếu trên App (`/api/van-sale-advances` lọc theo đúng nhân viên đang đăng nhập) vốn đã không lọc theo trạng thái nên tự động hiện kết quả mới nhất khi vào lại màn - không cần sửa gì thêm phần tải dữ liệu. Thông báo hệ thống `ADVANCE_REJECTED`/`ADVANCE_CONFIRMED` đã làm ở mục "Thêm Từ chối" phía trên.
 
 **Đã build thử**: backend compile sạch, frontend `npm run build` sạch. Chưa test qua giao diện thật, chưa commit/push.
+
+## ⬆️ "Chuyển hàng tồn kho" + "Xác nhận di chuyển": phiếu mới tạo nằm cuối thay vì đầu danh sách (2026-11-29)
+
+**Người dùng báo**: phiếu mới tạo/mới gửi luôn rơi xuống CUỐI danh sách thay vì lên đầu (đúng như ảnh chụp trước đó: UH0020 cũ nhất nằm trên, UH0023 mới nhất nằm dưới cùng) - cùng nguyên nhân với lỗi Kiểm kê kho đã sửa trước đây (2026-11-24): backend `findAll()` trả theo thứ tự id tăng dần, Frontend không tự sắp lại.
+
+**Đã sửa**: cả `Transfer/index.jsx` và `TransferConfirmation/index.jsx` - sắp lại `[...data].sort((a, b) => b.id - a.id)` ngay sau khi tải dữ liệu, đúng theo cách đã làm ở trang Kiểm kê kho.

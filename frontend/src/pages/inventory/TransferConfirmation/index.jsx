@@ -69,8 +69,14 @@ export default function TransferConfirmationPage() {
       axiosClient.get('/van-sale-advances', { skipCache: true }),
     ])
       .then(([transfersRes, advancesRes]) => {
-        setTransfers(transfersRes.data.data.filter((t) => t.status === 'IN_TRANSIT'));
-        setAdvances(advancesRes.data.data.filter((a) => a.status === 'DRAFT'));
+        // Backend findAll() tra ve theo id tang dan (thu tu tao) - sap lai moi nhat len dau de
+        // phieu vua gui/tao xong nam ngay Trang 1 thay vi roi xuong cuoi danh sach.
+        setTransfers(
+          transfersRes.data.data.filter((t) => t.status === 'IN_TRANSIT').sort((a, b) => b.id - a.id)
+        );
+        setAdvances(
+          advancesRes.data.data.filter((a) => a.status === 'DRAFT').sort((a, b) => b.id - a.id)
+        );
       })
       .catch((err) => message.error(err.response?.data?.message || 'Không tải được dữ liệu'))
       .finally(() => setLoading(false));
