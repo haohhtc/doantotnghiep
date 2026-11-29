@@ -1259,3 +1259,25 @@ Tất cả đã test qua API/WebSocket thật, build backend + bundle mobile đ�
 **Phát hiện thêm 1 lỗi sau khi người dùng test lại**: cách sửa trên CHƯA đủ cho 2 trang này - vì 2 trang gộp CHUNG 2 loại dữ liệu khác bảng (Điều chuyển kho + Ứng hàng) thành 1 danh sách (`combined = [...transfers, ...advances]`), sắp xếp riêng TỪNG mảng theo `id` rồi mới nối lại thành 2 khối tách biệt (hết khối Điều chuyển kho mới tới khối Ứng hàng) - nên 1 phiếu Ứng hàng vừa tạo vẫn bị "kẹt" ở dưới mọi phiếu Điều chuyển kho, dù cũ hơn thật. Lý do: `id` của 2 bảng khác nhau hoàn toàn độc lập, so sánh `id` giữa 2 loại không phản ánh đúng thời gian tạo thực tế.
 
 **Đã sửa lại cho đúng**: bỏ sắp theo `id` riêng từng mảng, chuyển sang sắp XUYÊN SUỐT cả danh sách đã gộp theo đúng `createdAt` (mốc thời gian tạo thực - trường có sẵn ở mọi entity qua `BaseEntity` + `@EnableJpaAuditing`, không cần thêm cột DB nào): `combined.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))` - lúc này phiếu nào mới tạo nhất (bất kể Loại) luôn đứng đầu tiên.
+
+## 🔁 Trả hàng (App Van-Sale) đổi sang luồng Web xác nhận/từ chối - giống hệt Ứng hàng (2026-11-29, CHƯA COMMIT)
+
+**Yêu cầu**: "Trả hàng bên App luồng trừ kho đã đúng, giờ tôi cần nó xác nhận như cái Ứng hàng" - tức đổi Trả hàng từ chỗ App tự tạo + tự xác nhận ngay trong 1 lần (chỉ 1 NVBH thao tác), sang App CHỈ gửi yêu cầu (DRAFT), phải chờ Web (thủ kho) Xác nhận/Từ chối mới thực sự chuyển tồn kho.
+
+**Phát hiện may mắn**: `VanSaleReturnService` BACKEND đã sẵn có đúng cấu trúc 2 bước (`create()` → DRAFT, `confirm()` → mới thực sự chuyển kho Van→Main + trừ Kho NV) giống hệt `VanSaleAdvanceService` từ trước - chỉ là App đang tự gọi `/confirm` ngay sau `/create` trong `new.js`, không có bước chờ Web nào cả. Việc cần làm chủ yếu là: (1) bỏ App tự gọi confirm, (2) thêm quyền + thêm nút Xác nhận/Từ chối trên Web.
+
+**Đã làm (backend)**:
+- `VanSaleReturnService`: `create()` giờ bắn realtime `"RETURN"` (báo Web có yêu cầu mới, giống `"ADVANCE"`); `confirm()` đổi tên event bắn ra từ `"RETURN"` sang `"RETURN_CONFIRMED"` (báo riêng App chủ phiếu); thêm `reject()` (chỉ khi DRAFT, không cần hoàn trả gì vì chưa đụng tồn kho, bắn `"RETURN_REJECTED"`); `findAll()/findById()` thêm `enrichResolvedBranch()` + `@Transactional(readOnly = true)` để Web lọc đúng theo Chi nhánh (y hệt Ứng hàng).
+- `VanSaleReturnController`: thêm `POST /{id}/reject`.
+- `PermissionCatalog`: thêm trang mới `van_sale_return` (actions `view`,`confirm`) vào nhóm Kho - tự động cấp cho `WAREHOUSE_MANAGER` (qua `fullActionsOfGroup("INVENTORY")`).
+- **Migration `V62`**: backfill `van_sale_return:view,van_sale_return:confirm` cho user `WAREHOUSE_MANAGER` đã tạo TRƯỚC khi thêm trang này (giống cách V61 đã làm cho `stock:view`) - chỉ THÊM nếu chưa có, không ghi đè tùy chỉnh riêng của Admin.
+- `SecurityConfig`: rang buộc riêng 2 endpoint `/confirm` và `/reject` theo quyền `van_sale_return:confirm` (dùng chung 1 quyền cho cả 2 hành động, giống Ứng hàng) - các endpoint còn lại (GET/POST tạo/PUT/DELETE) vẫn mở cho App tự gọi không cần quyền riêng, như thiết kế gốc.
+
+**Đã làm (frontend Web)**: thêm "Trả hàng" làm Loại thứ 3 ở cả 2 trang:
+- "Xác nhận di chuyển hàng tồn kho" (`TransferConfirmation/index.jsx`): hiện phiếu Trả hàng đang DRAFT, có Xem + Xác nhận/Từ chối riêng (gọi `/van-sale-returns/{id}/confirm|reject`).
+- "Chuyển hàng tồn kho" (`Transfer/index.jsx`): hiện phiếu Trả hàng đã xử lý xong (CLOSED/REJECTED), dùng chung Modal Xem với Ứng hàng (cấu trúc dữ liệu giống hệt nhau).
+- `AppLayout.jsx`: thêm `van_sale_return:view` vào `ROUTE_PERMISSION_MAP` của trang Xác nhận.
+
+**Đã làm (App mobile)**: `advance-return/new.js` bỏ hẳn việc tự gọi `/confirm` ngay sau tạo phiếu Trả hàng - giờ cả Ứng hàng lẫn Trả hàng đều chỉ hiện "Đã gửi yêu cầu, đang chờ kho xác nhận". `NotificationContext.js` thêm xử lý `RETURN_CONFIRMED`/`RETURN_REJECTED` (đối xứng với Ứng hàng).
+
+**Đã build + test**: backend compile sạch, restart lại xác nhận migration V62 chạy thành công (`DbMigrate: Successfully applied 1 migration ... now at version v62`) và 2 endpoint `/van-sale-returns/{id}/confirm|reject` trả về 401 (đã nạp đúng route, chưa đăng nhập). Frontend `npm run build` sạch. Chưa test qua giao diện thật, chưa commit/push.
