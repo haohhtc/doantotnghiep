@@ -8,6 +8,7 @@ import { apiClient, errorMessage } from '../../../api/client';
 const STATUS_LABEL = {
   DRAFT: 'Chờ xác nhận',
   CLOSED: 'Đã duyệt',
+  REJECTED: 'Đã từ chối',
 };
 
 // Lich su phieu Ung hang / Tra hang (yeu cau tv2, giong anh tham khao "Danh sach phieu ung/tra
@@ -99,7 +100,15 @@ export default function AdvanceReturnHistory() {
             >
               <View style={styles.cardHeader}>
                 <Text style={styles.cardTitle}>{item.docNumber}</Text>
-                <Text style={item.status === 'CLOSED' ? styles.statusDone : styles.statusPending}>
+                <Text
+                  style={
+                    item.status === 'CLOSED'
+                      ? styles.statusDone
+                      : item.status === 'REJECTED'
+                        ? styles.statusRejected
+                        : styles.statusPending
+                  }
+                >
                   {STATUS_LABEL[item.status] || item.status}
                 </Text>
               </View>
@@ -132,6 +141,7 @@ const styles = StyleSheet.create({
   cardSub: { color: '#666', fontSize: 13, marginTop: 2 },
   statusDone: { color: '#389e0d', fontSize: 13, fontWeight: '600' },
   statusPending: { color: '#d48806', fontSize: 13, fontWeight: '600' },
+  statusRejected: { color: '#d4380d', fontSize: 13, fontWeight: '600' },
   empty: { color: '#999', marginTop: 16, textAlign: 'center' },
   error: { color: '#d4380d', marginBottom: 8, textAlign: 'center' },
 });

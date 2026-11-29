@@ -3,7 +3,7 @@ import { useLocalSearchParams } from 'expo-router';
 import { View, Text, StyleSheet, ActivityIndicator, ScrollView } from 'react-native';
 import { apiClient, errorMessage } from '../../../api/client';
 
-const STATUS_LABEL = { DRAFT: 'Chờ xác nhận', CLOSED: 'Đã duyệt' };
+const STATUS_LABEL = { DRAFT: 'Chờ xác nhận', CLOSED: 'Đã duyệt', REJECTED: 'Đã từ chối' };
 
 // Xem chi tiet 1 phieu Ung/Tra hang - CHI XEM, khong sua duoc. Tra hang "Da duyet" (CLOSED) ngay
 // luc tao (app tu xac nhan 1 buoc). Ung hang se la "Cho xac nhan" (DRAFT) cho den khi thu kho xac
@@ -31,7 +31,15 @@ export default function AdvanceReturnDetail() {
     <ScrollView style={styles.container}>
       <View style={styles.headerRow}>
         <Text style={styles.title}>{ticket.docNumber}</Text>
-        <Text style={ticket.status === 'CLOSED' ? styles.statusDone : styles.statusPending}>
+        <Text
+          style={
+            ticket.status === 'CLOSED'
+              ? styles.statusDone
+              : ticket.status === 'REJECTED'
+                ? styles.statusRejected
+                : styles.statusPending
+          }
+        >
           {STATUS_LABEL[ticket.status] || ticket.status}
         </Text>
       </View>
@@ -48,7 +56,9 @@ export default function AdvanceReturnDetail() {
         </View>
       ))}
 
-      {ticket.status !== 'CLOSED' ? (
+      {ticket.status === 'REJECTED' ? (
+        <Text style={styles.hint}>Phiếu đã bị từ chối - không thể sửa/xoá, liên hệ quản lý kho nếu cần tạo lại.</Text>
+      ) : ticket.status !== 'CLOSED' ? (
         <Text style={styles.hint}>Phiếu chưa duyệt - không chỉnh sửa được trên app, liên hệ quản lý kho.</Text>
       ) : (
         <Text style={styles.hint}>Phiếu đã duyệt, kho đã cập nhật - không thể sửa/xoá.</Text>
@@ -63,6 +73,7 @@ const styles = StyleSheet.create({
   title: { fontSize: 20, fontWeight: '700' },
   statusDone: { color: '#389e0d', fontWeight: '700' },
   statusPending: { color: '#d48806', fontWeight: '700' },
+  statusRejected: { color: '#d4380d', fontWeight: '700' },
   sub: { color: '#666', marginTop: 4 },
   sectionTitle: { fontSize: 14, fontWeight: '700', marginTop: 20, marginBottom: 8 },
   row: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#eee' },
