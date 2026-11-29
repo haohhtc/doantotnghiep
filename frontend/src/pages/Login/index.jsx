@@ -17,9 +17,12 @@ export default function LoginPage() {
     axiosClient
       .post('/auth/login', { username: values.username, password: values.password })
       .then(({ data }) => {
-        const { token, username, fullName, role, branchCode, branchName, permissions } = data.data;
+        const { token, username, fullName, role, branchCode, branchName, branches, permissions } = data.data;
         localStorage.setItem('token', token);
-        localStorage.setItem('user', JSON.stringify({ username, fullName, role, branchCode, branchName, permissions }));
+        localStorage.setItem(
+          'user',
+          JSON.stringify({ username, fullName, role, branchCode, branchName, branches, permissions })
+        );
         message.success('Đăng nhập thành công');
         navigate('/');
       })

@@ -17,6 +17,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
 import java.util.List;
 
 @Service
@@ -53,7 +54,7 @@ public class UserService {
         user.setRole(role);
         user.setPosition(findPosition(dto.getPositionId()));
         user.setSalesmanType(findSalesmanType(dto.getSalesmanTypeId()));
-        user.setBranch(findBranch(dto.getBranchId()));
+        user.setBranches(findBranches(dto.getBranchIds()));
         // Mac dinh user MOI duoc cap dung bo quyen theo pham vi cong viec cua Role da chon (xem
         // PermissionCatalog.defaultCodesForRole) - ADMIN tra ve rong vi luon tu dong du (khong doc
         // cot nay). Nguoi quan tri sau do tu tich/bo them tung quyen rieng cho dung nguoi nay qua
@@ -73,7 +74,7 @@ public class UserService {
         user.setRole(findRole(dto.getRoleCode()));
         user.setPosition(findPosition(dto.getPositionId()));
         user.setSalesmanType(findSalesmanType(dto.getSalesmanTypeId()));
-        user.setBranch(findBranch(dto.getBranchId()));
+        user.setBranches(findBranches(dto.getBranchIds()));
 
         if (dto.getPassword() != null && !dto.getPassword().isBlank()) {
             user.setPassword(passwordEncoder.encode(dto.getPassword()));
@@ -128,9 +129,13 @@ public class UserService {
                 .orElseThrow(() -> ApiException.notFound("Khong tim thay loai nhan vien ban hang id=" + id));
     }
 
-    private Branch findBranch(Long id) {
-        if (id == null) return null;
-        return branchRepository.findById(id)
-                .orElseThrow(() -> ApiException.notFound("Khong tim thay chi nhanh id=" + id));
+    private List<Branch> findBranches(List<Long> ids) {
+        if (ids == null || ids.isEmpty()) return new ArrayList<>();
+        List<Branch> branches = new ArrayList<>();
+        for (Long id : ids) {
+            branches.add(branchRepository.findById(id)
+                    .orElseThrow(() -> ApiException.notFound("Khong tim thay chi nhanh id=" + id)));
+        }
+        return branches;
     }
 }

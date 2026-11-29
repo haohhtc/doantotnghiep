@@ -15,5 +15,6 @@ public interface UserRepository extends JpaRepository<User, Long> {
     boolean existsByRoleId(Long roleId);
 
     // Danh sach salesman cua 1 chi nhanh - xem BranchService.findSalesmen (GET /api/branches/{id}/salesmen).
-    List<User> findByBranchIdAndRole_Code(Long branchId, String roleCode);
+    // User.branches gio la NHIEU-NHIEU (xem V63__user_multi_branch.sql) - query qua bang trung gian.
+    List<User> findByBranches_IdAndRole_Code(Long branchId, String roleCode);
 }

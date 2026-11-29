@@ -198,6 +198,6 @@ public class BranchService {
     // Route Master chon salesman theo tung chi nhanh. Xem tonghop.md muc "Nhan vien".
     public List<User> findSalesmen(Long branchId) {
         findById(branchId);
-        return userRepository.findByBranchIdAndRole_Code(branchId, "SALES_STAFF");
+        return userRepository.findByBranches_IdAndRole_Code(branchId, "SALES_STAFF");
     }
 }

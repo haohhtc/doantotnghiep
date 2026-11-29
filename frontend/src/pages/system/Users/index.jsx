@@ -95,7 +95,7 @@ export default function UsersPage() {
       fullName: record.fullName,
       email: record.email,
       roleCode: record.role?.code,
-      branchId: record.branch?.id,
+      branchIds: (record.branches || []).map((b) => b.id),
       positionId: record.position?.id,
       salesmanTypeId: record.salesmanType?.id,
     });
@@ -103,7 +103,7 @@ export default function UsersPage() {
   }
 
   function handleToggleLock(record) {
-    // Giu nguyen branchId/positionId/salesmanTypeId khi khoa/mo khoa - UserService.update ghi de
+    // Giu nguyen branchIds/positionId/salesmanTypeId khi khoa/mo khoa - UserService.update ghi de
     // toan bo field tu DTO, khong truyen se bi xoa mat du lieu da gan truoc do.
     const request =
       record.status === 'ACTIVE'
@@ -113,7 +113,7 @@ export default function UsersPage() {
             fullName: record.fullName,
             email: record.email,
             roleCode: record.role?.code,
-            branchId: record.branch?.id,
+            branchIds: (record.branches || []).map((b) => b.id),
             positionId: record.position?.id,
             salesmanTypeId: record.salesmanType?.id,
             status: 'ACTIVE',
@@ -150,7 +150,12 @@ export default function UsersPage() {
       key: 'roleCode',
       render: (_, u) => <Tag>{roleLabel(u.role?.code)}</Tag>,
     },
-    { title: 'Chi nhánh', key: 'branch', render: (_, u) => u.branch?.name || '-' },
+    {
+      title: 'Chi nhánh',
+      key: 'branch',
+      render: (_, u) =>
+        u.branches?.length ? u.branches.map((b) => <Tag key={b.id}>{b.code}</Tag>) : '-',
+    },
     { title: 'Chức vụ', key: 'position', render: (_, u) => u.position?.name || '-' },
     {
       title: 'Trạng thái',
@@ -248,8 +253,19 @@ export default function UsersPage() {
           >
             <Select options={ROLE_OPTIONS} placeholder="Chọn vai trò" />
           </Form.Item>
-          <Form.Item label="Chi nhánh" name="branchId">
-            <Select options={branchOptions} placeholder="Chọn chi nhánh" allowClear showSearch optionFilterProp="label" />
+          <Form.Item
+            label="Chi nhánh"
+            name="branchIds"
+            extra="Chọn nhiều để tài khoản quản lý được nhiều chi nhánh (vd Quản lý vùng) - ADMIN luôn xem/chuyển được mọi chi nhánh bất kể chọn gì ở đây."
+          >
+            <Select
+              mode="multiple"
+              options={branchOptions}
+              placeholder="Chọn chi nhánh"
+              allowClear
+              showSearch
+              optionFilterProp="label"
+            />
           </Form.Item>
           <Form.Item label="Chức vụ" name="positionId">
             <Select options={positionOptions} placeholder="Chọn chức vụ" allowClear showSearch optionFilterProp="label" />

@@ -33,6 +33,14 @@ export function getCurrentBranchCode() {
   return getCurrentUser()?.branchCode || null;
 }
 
+// Toan bo chi nhanh tai khoan nay duoc gan quan ly (mang [{id,code,name}], rong neu ADMIN hoac
+// chua gan) - dung de gioi han dropdown "Chi nhanh" o Header (BranchContext.jsx): ADMIN luon xem
+// het, nguoi khac chi duoc xem/chon trong dung danh sach nay (khong duoc tu chuyen sang chi
+// nhanh khac ngoai pham vi duoc gan).
+export function getCurrentUserBranches() {
+  return getCurrentUser()?.branches || [];
+}
+
 // Decode phan payload cua JWT (khong xac thuc chu ky - chi doc claim "exp" de tu kiem tra
 // het han o Frontend, xac thuc that van do Backend lam qua JwtUtil.isValid). JWT dung base64url
 // (khac base64 thuong o cho "-"/"_" thay vi "+"/"/" va khong co padding "=").

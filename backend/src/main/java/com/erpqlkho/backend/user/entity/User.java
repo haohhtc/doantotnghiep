@@ -11,10 +11,15 @@ import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.JoinColumn;
+import jakarta.persistence.JoinTable;
+import jakarta.persistence.ManyToMany;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import lombok.Getter;
 import lombok.Setter;
+
+import java.util.ArrayList;
+import java.util.List;
 
 @Getter
 @Setter
@@ -58,9 +63,26 @@ public class User extends BaseEntity {
     @JoinColumn(name = "salesman_type_id")
     private SalesmanType salesmanType;
 
-    @ManyToOne(fetch = FetchType.EAGER)
-    @JoinColumn(name = "branch_id")
-    private Branch branch;
+    // NHIEU Chi nhanh (truoc la 1-1 qua branch_id, xem V63__user_multi_branch.sql) - 1 nguoi quyen
+    // cao (vd Quan ly vung) co the duoc gan quan ly 2-3 chi nhanh cung luc. ADMIN khong doc danh
+    // sach nay de gioi han (luon xem/chon duoc het moi Chi nhanh, xu ly rieng o noi dung).
+    @ManyToMany(fetch = FetchType.EAGER)
+    @JoinTable(name = "user_branch", joinColumns = @JoinColumn(name = "user_id"), inverseJoinColumns = @JoinColumn(name = "branch_id"))
+    private List<Branch> branches = new ArrayList<>();
+
+    // Tuong thich nguoc: rat nhieu noi (EmployeeService.resolveCurrentBranch(), VanSaleAdvanceService/
+    // VanSaleReturnService.enrichResolvedBranch(), App Van-Sale doc employee.user.branch...) can
+    // DUNG 1 "chi nhanh dang lam viec" cua 1 NVBH - khac voi "tap chi nhanh tai khoan nay duoc
+    // QUAN LY" (branches, dung cho Header chuyen chi nhanh). Lay/dat chi nhanh DAU TIEN trong
+    // danh sach lam "chi nhanh chinh" - JSON response van co ca "branch" (1 object, tuong thich cu)
+    // lan "branches" (mang day du, dung cho man hinh moi) cung luc.
+    public Branch getBranch() {
+        return branches.isEmpty() ? null : branches.get(0);
+    }
+
+    public void setBranch(Branch branch) {
+        this.branches = branch == null ? new ArrayList<>() : new ArrayList<>(List.of(branch));
+    }
 
     // Quyen chi tiet (trang x hanh dong, vd "sales_order:confirm") - danh sach phan cach dau phay,
     // xem PermissionCatalog.java. ADMIN luon duoc TOAN BO quyen (tu dong, khong doc cot nay) - chi

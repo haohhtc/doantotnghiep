@@ -4,6 +4,8 @@ import jakarta.validation.constraints.NotBlank;
 import lombok.Getter;
 import lombok.Setter;
 
+import java.util.List;
+
 @Getter
 @Setter
 public class UserDto {
@@ -28,5 +30,7 @@ public class UserDto {
     // V16__employee_position_salesman_type.sql.
     private Long positionId;
     private Long salesmanTypeId;
-    private Long branchId;
+
+    // NHIEU Chi nhanh (truoc la 1 branchId duy nhat) - xem User.branches/V63__user_multi_branch.sql.
+    private List<Long> branchIds;
 }

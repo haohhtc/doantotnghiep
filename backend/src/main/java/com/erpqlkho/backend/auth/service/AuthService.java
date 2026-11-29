@@ -52,9 +52,12 @@ public class AuthService {
 
         String branchCode = user.getBranch() != null ? user.getBranch().getCode() : null;
         String branchName = user.getBranch() != null ? user.getBranch().getName() : null;
+        List<LoginResponse.BranchSummary> branches = user.getBranches().stream()
+                .map(b -> new LoginResponse.BranchSummary(b.getId(), b.getCode(), b.getName()))
+                .toList();
         List<String> permissions = resolvePermissions(user);
         return new LoginResponse(token, user.getUsername(), user.getFullName(), user.getRole().getCode(),
-                branchCode, branchName, permissions);
+                branchCode, branchName, branches, permissions);
     }
 
     // ADMIN luon duoc toan bo quyen (khong doc cot user.permissions) - khop dung cach tinh
