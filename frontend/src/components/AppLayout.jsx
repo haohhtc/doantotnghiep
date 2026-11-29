@@ -10,7 +10,7 @@ import {
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Client } from '@stomp/stompjs';
 import SockJS from 'sockjs-client';
-import { getCurrentUser } from '../utils/auth';
+import { getCurrentUser, hasPermission } from '../utils/auth';
 import { BranchProvider, useBranch } from '../contexts/BranchContext';
 import BranchSelector from './BranchSelector';
 
@@ -139,6 +139,83 @@ const { Sider, Header, Content } = Layout;
 // Menu bam sat cau truc module da dung trong backend/ (category, inbound, sales, inventory, user/role)
 // Nhom "he-thong" (Nguoi dung/Phan quyen) chi ADMIN duoc thay - build dong theo role dang nhap,
 // khop voi ProtectedRoute allowedRoles=['ADMIN'] o AppRoutes.jsx (tranh hien menu roi bi chan 403).
+// Anh xa tung route sang (cac) ma quyen ":view" tuong ung trong he thong Phan quyen moi
+// (PermissionCatalog o backend) - dung de AN HAN muc menu khi user khong co quyen view trang do,
+// thay vi de muc van hien roi bam vao moi bao loi "Ban khong co quyen..." (nguoi dung bao loi nay
+// khi tat quyen "Tra hang NCC" cho 1 user nhung menu van hien nhu cu). Route KHONG co trong map
+// nay = chua nam trong he thong Phan quyen moi (van dung Role nhu cu) - luon hien binh thuong. 1
+// route co the anh xa toi NHIEU ma quyen (vd "/units" gom 2 tab Don vi tinh + Nhom quy doi, "/inventory/transfer-confirmation"
+// gom ca Dieu chuyen kho lan Ung hang) - chi can co 1 trong so do la du de hien muc menu.
+const ROUTE_PERMISSION_MAP = {
+  '/products': ['product:view'],
+  '/product-categories': ['product_category:view'],
+  '/product-groups': ['product_group:view'],
+  '/customers': ['customer:view'],
+  '/customer-groups': ['customer_group:view'],
+  '/customer-channels': ['customer_channel:view'],
+  '/vendors': ['supplier:view'],
+  '/warehouses': ['warehouse:view'],
+  '/branches': ['branch:view'],
+  '/selling-zones': ['selling_zone:view'],
+  '/route-masters': ['route_master:view'],
+  '/regions': ['region:view'],
+  '/provinces': ['province:view'],
+  '/districts': ['district:view'],
+  '/wards': ['ward:view'],
+  '/units': ['uom:view', 'uom_group:view'],
+  '/tax-groups': ['tax_group:view'],
+  '/price-lists': ['price_list:view'],
+  '/employees': ['employee:view'],
+  '/employee-positions': ['employee_position:view'],
+  '/salesman-types': ['salesman_type:view'],
+  '/company': ['company:view'],
+
+  '/sales/sales-request': ['sales_request:view'],
+  '/sales-orders': ['sales_order:view'],
+  '/sales/delivery-orders': ['delivery_order:view'],
+  '/sales/invoices': ['invoice:view'],
+  '/sales/returns': ['sales_return:view'],
+
+  '/inventory/inventories': ['stock:view'],
+  '/goods-receipts': ['goods_receipt:view'],
+  '/inventory/goods-issue': ['goods_issue:view'],
+  '/inventory/stock-receipt': ['stock_receipt:view'],
+  '/inventory/transfer': ['inventory_transfer:view'],
+  '/inventory/transfer-confirmation': ['inventory_transfer:view', 'van_sale_advance:view'],
+  '/inventory/stock-counting': ['stock_take:view'],
+
+  '/purchase/purchase-request': ['purchase_request:view'],
+  '/purchase/goods-return': ['purchase_return:view'],
+
+  '/users': ['system_user:view'],
+  '/roles': ['system_role:view'],
+  '/system/login-logs': ['system_login_log:view'],
+  '/system/numbering-configs': ['system_numbering_config:view'],
+  '/system/login-devices': ['system_active_session:view'],
+};
+
+function isRouteVisible(key) {
+  const required = ROUTE_PERMISSION_MAP[key];
+  if (!required) return true;
+  return required.some((code) => hasPermission(code));
+}
+
+// Loc de quy: bo cac muc la (key la duong dan route) khong du quyen view, roi bo luon nhom cha
+// neu loc xong rong het (vd ca nhom "Mua hàng" se tu an neu khong con trang con nao duoc xem).
+function filterMenuByPermission(items) {
+  return items
+    .map((item) => {
+      if (item.children) {
+        const children = filterMenuByPermission(item.children);
+        if (children.length === 0) return null;
+        return { ...item, children };
+      }
+      if (item.key === '/' || isRouteVisible(item.key)) return item;
+      return null;
+    })
+    .filter(Boolean);
+}
+
 function buildMenuItems(role) {
   const items = [
     { key: '/', icon: <HomeOutlined />, label: <Link to="/">Trang chủ</Link> },
@@ -231,7 +308,6 @@ function buildMenuItems(role) {
         { key: '/inventory/stock-receipt', label: <Link to="/inventory/stock-receipt">Phiếu nhập kho</Link> },
         { key: '/inventory/transfer', label: <Link to="/inventory/transfer">Chuyển hàng tồn kho</Link> },
         { key: '/inventory/transfer-confirmation', label: <Link to="/inventory/transfer-confirmation">Xác nhận di chuyển hàng tồn kho</Link> },
-        { key: '/inventory/van-sale-advance', label: <Link to="/inventory/van-sale-advance">Ứng hàng</Link> },
         { key: '/inventory/stock-counting', label: <Link to="/inventory/stock-counting">Kiểm kê kho</Link> },
       ],
     },
@@ -275,7 +351,9 @@ function buildMenuItems(role) {
     });
   }
 
-  return items;
+  // ADMIN luon co du PERM_xxx (xem AuthService.resolvePermissions o backend) nen loc nay khong
+  // an mat gi voi ADMIN - chi thuc su loc voi user da bi han che quyen rieng tung trang.
+  return filterMenuByPermission(items);
 }
 
 // Duong dan breadcrumb theo tung route - khop voi nhom module trong menuItems o tren.
@@ -317,7 +395,6 @@ const BREADCRUMB_MAP = {
   '/inventory/stock-receipt': ['Tồn kho', 'Phiếu nhập kho'],
   '/inventory/transfer': ['Tồn kho', 'Chuyển hàng tồn kho'],
   '/inventory/transfer-confirmation': ['Tồn kho', 'Xác nhận di chuyển hàng tồn kho'],
-  '/inventory/van-sale-advance': ['Tồn kho', 'Ứng hàng'],
   '/inventory/stock-counting': ['Tồn kho', 'Kiểm kê kho'],
   '/users': ['Hệ thống', 'Người dùng'],
   '/roles': ['Hệ thống', 'Vai trò (Role)'],
@@ -372,7 +449,6 @@ const MENU_ANCESTOR_KEYS = {
   '/inventory/stock-receipt': ['ton-kho'],
   '/inventory/transfer': ['ton-kho'],
   '/inventory/transfer-confirmation': ['ton-kho'],
-  '/inventory/van-sale-advance': ['ton-kho'],
   '/inventory/stock-counting': ['ton-kho'],
   '/users': ['he-thong'],
   '/roles': ['he-thong'],
