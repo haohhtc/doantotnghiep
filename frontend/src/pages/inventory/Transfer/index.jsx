@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import {
-  Typography, Input, InputNumber, Button, Table, Tag, Space, Modal, Form, Select, Row, Col, Popconfirm, message,
+  Typography, Input, InputNumber, Button, Table, Tag, Space, Modal, Form, Select, Row, Col, Popconfirm, message, Descriptions,
 } from 'antd';
-import { PlusOutlined, EditOutlined, DeleteOutlined, CheckOutlined } from '@ant-design/icons';
+import { PlusOutlined, EditOutlined, DeleteOutlined, CheckOutlined, EyeOutlined } from '@ant-design/icons';
 import TableToolbar from '../../../components/TableToolbar';
 import axiosClient from '../../../api/axiosClient';
 import { hasPermission } from '../../../utils/auth';
@@ -53,6 +53,7 @@ export default function TransferPage() {
   const [editingTransfer, setEditingTransfer] = useState(null);
   const [detailRows, setDetailRows] = useState([]);
   const [detailModalOpen, setDetailModalOpen] = useState(false);
+  const [viewRecord, setViewRecord] = useState(null);
   const [form] = Form.useForm();
   const [detailForm] = Form.useForm();
 
@@ -213,6 +214,9 @@ export default function TransferPage() {
         const isDraft = record.status === 'DRAFT';
         return (
           <Space>
+            <Button icon={<EyeOutlined />} onClick={() => setViewRecord(record)}>
+              Xem
+            </Button>
             {hasPermission('inventory_transfer:edit') && (
               <Button icon={<EditOutlined />} disabled={!isDraft} onClick={() => openEditModal(record)} />
             )}
@@ -249,6 +253,13 @@ export default function TransferPage() {
         <Button size="small" icon={<DeleteOutlined />} danger onClick={() => handleRemoveDetailRow(record.id)} />
       ),
     },
+  ];
+
+  const viewDetailColumns = [
+    { title: 'Sản phẩm', key: 'product', render: (_, d) => d.product?.name },
+    { title: 'Số lượng', dataIndex: 'quantity', key: 'quantity' },
+    { title: 'Số lô', dataIndex: 'batch', key: 'batch' },
+    { title: 'Ghi chú', dataIndex: 'note', key: 'note' },
   ];
 
   return (
@@ -371,6 +382,50 @@ export default function TransferPage() {
             <Input />
           </Form.Item>
         </Form>
+      </Modal>
+
+      <Modal
+        title={viewRecord ? `Chi tiết phiếu ${viewRecord.docNumber}` : ''}
+        open={!!viewRecord}
+        onCancel={() => setViewRecord(null)}
+        footer={null}
+        width={700}
+      >
+        {viewRecord && (
+          <>
+            <Descriptions column={2} bordered size="small" style={{ marginBottom: 16 }}>
+              <Descriptions.Item label="Số phiếu">{viewRecord.docNumber}</Descriptions.Item>
+              <Descriptions.Item label="Trạng thái">{statusTag(viewRecord.status)}</Descriptions.Item>
+              <Descriptions.Item label="Kho đi">{viewRecord.fromWarehouse?.name || '-'}</Descriptions.Item>
+              <Descriptions.Item label="Kho đến">{viewRecord.toWarehouse?.name || '-'}</Descriptions.Item>
+              <Descriptions.Item label="Nhân viên phụ trách">
+                {viewRecord.salesEmployee?.fullName || viewRecord.salesEmployee?.username || '-'}
+              </Descriptions.Item>
+              <Descriptions.Item label="Ngày chứng từ">{viewRecord.docDate || '-'}</Descriptions.Item>
+              <Descriptions.Item label="Lý do" span={2}>{reasonLabel(viewRecord.reason) || '-'}</Descriptions.Item>
+              <Descriptions.Item label="Ghi chú" span={2}>{viewRecord.remarks || '-'}</Descriptions.Item>
+            </Descriptions>
+            <Table
+              rowKey="id"
+              size="small"
+              pagination={false}
+              dataSource={viewRecord.items}
+              columns={viewDetailColumns}
+              summary={(items) => (
+                <Table.Summary.Row>
+                  <Table.Summary.Cell index={0}>
+                    <strong>Tổng số lượng</strong>
+                  </Table.Summary.Cell>
+                  <Table.Summary.Cell index={1}>
+                    <strong>{items.reduce((sum, d) => sum + Number(d.quantity || 0), 0).toLocaleString('vi-VN')}</strong>
+                  </Table.Summary.Cell>
+                  <Table.Summary.Cell index={2} />
+                  <Table.Summary.Cell index={3} />
+                </Table.Summary.Row>
+              )}
+            />
+          </>
+        )}
       </Modal>
     </div>
   );
