@@ -39,6 +39,22 @@ function isPending(record) {
   return record.status === 'DRAFT';
 }
 
+// Dung chung cho ca cot "Thao tac" (nut don le) lan checkbox chon hang loat - 1 dong CHI duoc
+// Xac nhan/Tu choi (don le hoac hang loat) khi dang pending VA nguoi dang nhap co quyen dung voi
+// Loai cua dong do.
+function canDecide(record) {
+  if (!isPending(record)) return false;
+  if (record.type === 'TRANSFER') return hasPermission('inventory_transfer:confirm_receive');
+  if (record.type === 'ADVANCE') return hasPermission('van_sale_advance:confirm');
+  return hasPermission('van_sale_return:confirm');
+}
+
+const BULK_ENDPOINT = {
+  TRANSFER: { confirm: '/inventory-transfers/bulk-confirm-receive', reject: '/inventory-transfers/bulk-reject' },
+  ADVANCE: { confirm: '/van-sale-advances/bulk-confirm', reject: '/van-sale-advances/bulk-reject' },
+  RETURN: { confirm: '/van-sale-returns/bulk-confirm', reject: '/van-sale-returns/bulk-reject' },
+};
+
 const advanceDetailColumns = [
   { title: 'Sản phẩm', key: 'product', render: (_, d) => d.product?.name },
   { title: 'Số lượng', dataIndex: 'quantity', key: 'quantity' },
@@ -71,6 +87,8 @@ export default function TransferConfirmationPage() {
   const [searchText, setSearchText] = useState('');
   const [filterValues, setFilterValues] = useState({});
   const [viewRecord, setViewRecord] = useState(null);
+  const [selectedRowKeys, setSelectedRowKeys] = useState([]);
+  const [bulkLoading, setBulkLoading] = useState(false);
 
   function loadData() {
     setLoading(true);
@@ -203,6 +221,43 @@ export default function TransferConfirmationPage() {
       .catch((err) => message.error(err.response?.data?.message || 'Từ chối thất bại'));
   }
 
+  // Xac nhan/Tu choi hang loat (checkbox) - 1 ngay co the ca ngan phieu nen can xu ly nhieu dong
+  // cung luc thay vi tung dong. Chon duoc gom ca 3 Loai cung luc - tach rieng id theo Loai, moi
+  // Loai goi 1 request bulk rieng (endpoint backend khac nhau), gop ket qua lai bao 1 lan.
+  const selectedRecords = filteredData.filter((r) => selectedRowKeys.includes(r.key) && canDecide(r));
+
+  function handleBulkAction(action) {
+    const groups = { TRANSFER: [], ADVANCE: [], RETURN: [] };
+    selectedRecords.forEach((r) => groups[r.type].push(r.id));
+
+    const requests = Object.entries(groups)
+      .filter(([, ids]) => ids.length > 0)
+      .map(([type, ids]) => axiosClient.post(BULK_ENDPOINT[type][action], ids));
+
+    if (requests.length === 0) return;
+
+    setBulkLoading(true);
+    Promise.all(requests)
+      .then((results) => {
+        const total = results.reduce(
+          (acc, res) => {
+            const r = res.data.data;
+            return { success: acc.success + r.successCount, fail: acc.fail + r.failCount, errors: [...acc.errors, ...r.errors] };
+          },
+          { success: 0, fail: 0, errors: [] }
+        );
+        if (total.fail === 0) {
+          message.success(`${action === 'confirm' ? 'Xác nhận' : 'Từ chối'} thành công ${total.success} phiếu`);
+        } else {
+          message.warning(`Thành công ${total.success} phiếu, thất bại ${total.fail} phiếu: ${total.errors.slice(0, 3).join('; ')}`);
+        }
+        setSelectedRowKeys([]);
+        loadData();
+      })
+      .catch((err) => message.error(err.response?.data?.message || 'Thao tác hàng loạt thất bại'))
+      .finally(() => setBulkLoading(false));
+  }
+
   const columns = [
     {
       title: 'Loại',
@@ -229,13 +284,6 @@ export default function TransferConfirmationPage() {
       title: 'Thao tác',
       key: 'actions',
       render: (_, r) => {
-        const canDecide =
-          isPending(r) &&
-          (r.type === 'TRANSFER'
-            ? hasPermission('inventory_transfer:confirm_receive')
-            : r.type === 'ADVANCE'
-              ? hasPermission('van_sale_advance:confirm')
-              : hasPermission('van_sale_return:confirm'));
         const handleConfirm =
           r.type === 'TRANSFER' ? handleConfirmReceive : r.type === 'ADVANCE' ? handleConfirmAdvance : handleConfirmReturn;
         const handleReject =
@@ -261,7 +309,7 @@ export default function TransferConfirmationPage() {
             <Button icon={<EyeOutlined />} onClick={() => setViewRecord(r)}>
               Xem
             </Button>
-            {canDecide ? (
+            {canDecide(r) ? (
               <>
                 <Popconfirm title={confirmTitle} description={confirmDesc} onConfirm={() => handleConfirm(r)}>
                   <Button icon={<CheckOutlined />} type="primary" ghost>
@@ -295,9 +343,48 @@ export default function TransferConfirmationPage() {
         filters={[{ name: 'type', label: 'Loại', options: TYPE_FILTER_OPTIONS }]}
         filterValues={filterValues}
         onFilterChange={setFilterValues}
+        extra={
+          <Space>
+            <Popconfirm
+              title={`Xác nhận ${selectedRecords.length} phiếu đã chọn?`}
+              description="Mỗi phiếu sẽ được xác nhận độc lập - phiếu lỗi (vd hết tồn kho) sẽ bị bỏ qua, không ảnh hưởng các phiếu còn lại."
+              onConfirm={() => handleBulkAction('confirm')}
+              disabled={selectedRecords.length === 0}
+            >
+              <Button
+                icon={<CheckOutlined />}
+                type="primary"
+                disabled={selectedRecords.length === 0}
+                loading={bulkLoading}
+              >
+                Xác nhận ({selectedRecords.length})
+              </Button>
+            </Popconfirm>
+            <Popconfirm
+              title={`Từ chối ${selectedRecords.length} phiếu đã chọn?`}
+              description="Mỗi phiếu sẽ được từ chối độc lập - tồn kho (nếu có) sẽ được hoàn trả đúng theo từng phiếu."
+              onConfirm={() => handleBulkAction('reject')}
+              disabled={selectedRecords.length === 0}
+            >
+              <Button icon={<CloseOutlined />} danger disabled={selectedRecords.length === 0} loading={bulkLoading}>
+                Từ chối ({selectedRecords.length})
+              </Button>
+            </Popconfirm>
+          </Space>
+        }
       />
 
-      <Table rowKey="key" columns={columns} dataSource={filteredData} loading={loading} />
+      <Table
+        rowKey="key"
+        columns={columns}
+        dataSource={filteredData}
+        loading={loading}
+        rowSelection={{
+          selectedRowKeys,
+          onChange: setSelectedRowKeys,
+          getCheckboxProps: (record) => ({ disabled: !canDecide(record) }),
+        }}
+      />
 
       <Modal
         title={viewRecord ? `Chi tiết phiếu ${viewRecord.docNumber}` : ''}

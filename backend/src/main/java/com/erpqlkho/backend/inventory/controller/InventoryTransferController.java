@@ -1,6 +1,7 @@
 package com.erpqlkho.backend.inventory.controller;
 
 import com.erpqlkho.backend.common.response.ApiResponse;
+import com.erpqlkho.backend.common.response.BulkActionResult;
 import com.erpqlkho.backend.inventory.dto.InventoryTransferDto;
 import com.erpqlkho.backend.inventory.entity.InventoryTransfer;
 import com.erpqlkho.backend.inventory.service.InventoryTransferService;
@@ -15,6 +16,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.ArrayList;
 import java.util.List;
 
 @RestController
@@ -60,6 +62,33 @@ public class InventoryTransferController {
     @PostMapping("/{id}/reject")
     public ApiResponse<InventoryTransfer> reject(@PathVariable Long id) {
         return ApiResponse.ok("Da tu choi phieu dieu chuyen - da hoan tra ton kho nguon", inventoryTransferService.reject(id));
+    }
+
+    // Xac nhan/Tu choi hang loat (trang "Xac nhan di chuyen hang ton kho" - chon nhieu dong bang
+    // checkbox). Goi lai DUNG service method don le qua proxy (khong tu goi noi bo trong Service)
+    // de moi phieu van giu nguyen @Transactional rieng cua no - 1 phieu loi khong anh huong phieu khac.
+    @PostMapping("/bulk-confirm-receive")
+    public ApiResponse<BulkActionResult> bulkConfirmReceive(@RequestBody List<Long> ids) {
+        return ApiResponse.ok(bulkRun(ids, inventoryTransferService::confirmReceive));
+    }
+
+    @PostMapping("/bulk-reject")
+    public ApiResponse<BulkActionResult> bulkReject(@RequestBody List<Long> ids) {
+        return ApiResponse.ok(bulkRun(ids, inventoryTransferService::reject));
+    }
+
+    private BulkActionResult bulkRun(List<Long> ids, java.util.function.Consumer<Long> action) {
+        int success = 0;
+        List<String> errors = new ArrayList<>();
+        for (Long id : ids) {
+            try {
+                action.accept(id);
+                success++;
+            } catch (Exception e) {
+                errors.add("Phieu id=" + id + ": " + e.getMessage());
+            }
+        }
+        return new BulkActionResult(success, errors.size(), errors);
     }
 
     @DeleteMapping("/{id}")

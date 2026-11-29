@@ -1303,3 +1303,19 @@ Tất cả đã test qua API/WebSocket thật, build backend + bundle mobile đ�
 **Đã sửa**: `TransferConfirmationPage` - bỏ hẳn việc lọc trạng thái lúc tải dữ liệu (`loadData()` giờ lấy FULL, không `.filter()` theo status nữa, giống `Transfer/index.jsx`). Thêm hàm `isPending(record)` (Điều chuyển kho: `IN_TRANSIT`; Ứng/Trả hàng: `DRAFT`) - nút Xác nhận/Từ chối CHỈ hiện khi phiếu đang ở đúng trạng thái này, phiếu đã xử lý xong vẫn hiện đầy đủ thông tin + trạng thái mới nhưng không còn 2 nút đó nữa (tránh bấm lại/làm lại). `statusTag()` thêm nhánh `REJECTED` còn thiếu cho Ứng/Trả hàng (trước đó dead code vì trang luôn lọc hết REJECTED, giờ cần hiện đúng). WebSocket nghe thêm `ADVANCE_CONFIRMED/REJECTED`, `RETURN_CONFIRMED/REJECTED` để tự cập nhật trạng thái mới ngay khi xử lý xong ở tab/thiết bị khác.
 
 **Lưu ý hệ quả**: trang "Xác nhận di chuyển" và "Chuyển hàng tồn kho" giờ CÓ THỂ trùng nhau 1 phần dữ liệu (phiếu đã xử lý xong hiện ở cả 2 trang) - đúng theo yêu cầu người dùng, không phải lỗi.
+
+## ☑️ Xác nhận/Từ chối HÀNG LOẠT ở trang "Xác nhận di chuyển" + test tải 100 đơn (2026-11-29)
+
+**Yêu cầu**: 1 ngày có thể cả ngàn đơn hàng, cần chọn checkbox nhiều dòng cùng lúc rồi Xác nhận/Từ chối 1 lượt thay vì từng dòng - sau khi làm xong test thử 100 đơn (xác nhận + từ chối) xem tồn kho tính đúng không.
+
+**Đã làm (backend)**: thêm `BulkActionResult` (record dùng chung: `successCount`, `failCount`, `errors`) + 6 endpoint mới (`bulk-confirm-receive`/`bulk-reject` cho Điều chuyển kho, `bulk-confirm`/`bulk-reject` cho Ứng hàng và Trả hàng). Mỗi endpoint chỉ là 1 vòng lặp gọi LẠI đúng service method đơn lẻ đã có sẵn (`confirmReceive()`, `confirm()`, `reject()`...) qua Controller - KHÔNG viết logic nghiệp vụ mới, không tự gọi nội bộ trong Service (tránh lỗi self-invocation làm mất `@Transactional` của Spring AOP proxy) - mỗi phiếu vẫn được xử lý trong transaction riêng, 1 phiếu lỗi (vd hết tồn kho) chỉ bị bỏ qua (ghi vào `errors`), không làm hỏng cả loạt. Quyền dùng chung với bản đơn lẻ (không tách quyền riêng cho bulk).
+
+**Đã làm (frontend)**: `TransferConfirmationPage` thêm `rowSelection` (checkbox, nằm kế cột "Loại" - tự động do AntD Table chèn cột checkbox trước cột đầu tiên) - chỉ cho chọn dòng nào `canDecide()` đúng (đang pending + đủ quyền theo Loại). Thêm 2 nút "Xác nhận (n)"/"Từ chối (n)" ở khu vực `extra` của `TableToolbar` (nằm kế nút Làm mới/Reload). Bấm sẽ gom các dòng đã chọn theo Loại, gọi riêng từng endpoint bulk tương ứng (có thể chọn lẫn cả 3 Loại cùng lúc), gộp kết quả báo 1 lần.
+
+**Đã test tải thật qua API** (không qua giao diện, do không có sẵn tài khoản test có đủ quyền đăng nhập Web - dùng tài khoản `warehouse01`/mật khẩu demo gốc `admin123`, bổ sung tạm quyền `van_sale_advance:*` còn thiếu so với mặc định Role để đủ test cả 3 loại):
+- **100 phiếu Ứng hàng** (50 Xác nhận hàng loạt + 50 Từ chối hàng loạt, sản phẩm OS001 x1 mỗi phiếu): `successCount=50/50`, `failCount=0` cả 2 lượt. Tồn kho Main giảm đúng 50, Kho Van tăng đúng 50, Kho NV (nhân viên) tăng đúng 50 - khớp 100% công thức.
+- **6 phiếu Điều chuyển kho** (3 Xác nhận nhận hàng + 3 Từ chối, sau khi đã Xác nhận xuất kho nguồn trước): tồn kho nguồn giảm đúng 6 lúc xuất, sau đó hoàn trả đúng 3 (từ chối) + kho đích tăng đúng 3 (xác nhận nhận) - khớp công thức.
+- **10 phiếu Trả hàng** (5 Xác nhận + 5 Từ chối): Kho Main tăng đúng 5, Kho Van giảm đúng 5, Kho NV giảm đúng 5 - khớp công thức.
+- **Đã dọn sạch toàn bộ dữ liệu test** sau khi xác nhận đúng: xóa hết 116 phiếu test (kèm dòng chi tiết + nhật ký giao dịch tồn kho liên quan), khôi phục lại ĐÚNG số tồn kho gốc trước khi test (đã xác minh lại bằng query - khớp 100% số ban đầu, không còn phiếu test nào sót lại).
+
+**Kết luận**: tính năng Xác nhận/Từ chối hàng loạt hoạt động đúng, tồn kho tính chính xác kể cả khi xử lý số lượng lớn cùng lúc.

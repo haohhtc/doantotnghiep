@@ -1,6 +1,7 @@
 package com.erpqlkho.backend.inventory.controller;
 
 import com.erpqlkho.backend.common.response.ApiResponse;
+import com.erpqlkho.backend.common.response.BulkActionResult;
 import com.erpqlkho.backend.inventory.dto.VanSaleAdvanceDto;
 import com.erpqlkho.backend.inventory.entity.VanSaleAdvance;
 import com.erpqlkho.backend.inventory.service.VanSaleAdvanceService;
@@ -15,6 +16,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.ArrayList;
 import java.util.List;
 
 @RestController
@@ -52,6 +54,31 @@ public class VanSaleAdvanceController {
     @PostMapping("/{id}/reject")
     public ApiResponse<VanSaleAdvance> reject(@PathVariable Long id) {
         return ApiResponse.ok("Da tu choi phieu ung hang", vanSaleAdvanceService.reject(id));
+    }
+
+    // Xac nhan/Tu choi hang loat - xem comment o InventoryTransferController.bulkRun().
+    @PostMapping("/bulk-confirm")
+    public ApiResponse<BulkActionResult> bulkConfirm(@RequestBody List<Long> ids) {
+        return ApiResponse.ok(bulkRun(ids, vanSaleAdvanceService::confirm));
+    }
+
+    @PostMapping("/bulk-reject")
+    public ApiResponse<BulkActionResult> bulkReject(@RequestBody List<Long> ids) {
+        return ApiResponse.ok(bulkRun(ids, vanSaleAdvanceService::reject));
+    }
+
+    private BulkActionResult bulkRun(List<Long> ids, java.util.function.Consumer<Long> action) {
+        int success = 0;
+        List<String> errors = new ArrayList<>();
+        for (Long id : ids) {
+            try {
+                action.accept(id);
+                success++;
+            } catch (Exception e) {
+                errors.add("Phieu id=" + id + ": " + e.getMessage());
+            }
+        }
+        return new BulkActionResult(success, errors.size(), errors);
     }
 
     @DeleteMapping("/{id}")
