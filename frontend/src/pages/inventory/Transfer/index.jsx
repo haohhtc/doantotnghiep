@@ -108,17 +108,12 @@ export default function TransferPage() {
 
     Promise.all(requests)
       .then(([transfersRes, advancesRes, warehousesRes, productsRes, usersRes]) => {
-        // Backend findAll() tra ve theo id tang dan (thu tu tao) - sap lai moi nhat len dau de
-        // phieu vua tao/xu ly xong nam ngay Trang 1 thay vi roi xuong cuoi danh sach.
-        setTransfers([...transfersRes.data.data].sort((a, b) => b.id - a.id));
+        setTransfers(transfersRes.data.data);
         // Chi hien Ung hang da XU LY XONG (Da duyet/Da tu choi) - dong con "Cho xac nhan" (DRAFT)
         // van chi nam o trang "Xac nhan di chuyen hang ton kho" (hang doi cho xu ly), tranh hien
-        // trung 1 phieu o ca 2 trang cung luc.
-        setAdvances(
-          advancesRes.data.data
-            .filter((a) => a.status === 'CLOSED' || a.status === 'REJECTED')
-            .sort((a, b) => b.id - a.id)
-        );
+        // trung 1 phieu o ca 2 trang cung luc. Thu tu hien thi (moi nhat len dau) xu ly rieng khi
+        // gop 2 mang thanh "combined" ben duoi, khong sap o day nua.
+        setAdvances(advancesRes.data.data.filter((a) => a.status === 'CLOSED' || a.status === 'REJECTED'));
         setWarehouses(warehousesRes.data.data);
         setProducts(productsRes.data.data);
         if (usersRes) setEmployees(usersRes.data.data);
@@ -155,10 +150,14 @@ export default function TransferPage() {
     return () => client.deactivate();
   }, []);
 
+  // Gop roi sap lai theo DUNG thoi gian tao thuc te (createdAt) - KHONG duoc de nguyen 2 khoi
+  // rieng (het Dieu chuyen kho roi moi toi Ung hang) vi nhu vay 1 phieu Ung hang moi tao van bi
+  // "ket" o cuoi danh sach, duoi het moi phieu Dieu chuyen kho cu hon - id rieng tung bang khong
+  // so sanh duoc thoi gian thuc giua 2 loai khac nhau.
   const combined = [
     ...transfers.map((t) => ({ ...t, type: 'TRANSFER', key: `T-${t.id}` })),
     ...advances.map((a) => ({ ...a, type: 'ADVANCE', key: `A-${a.id}` })),
-  ];
+  ].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
 
   // Dieu chuyen kho loc theo Kho DI thuoc Chi nhanh dang chon o Header (buoc "kho nguon xac nhan
   // xuat" dien ra o chinh trang nay). Ung hang loc theo chi nhanh cua NVBH (backend tu "patch"

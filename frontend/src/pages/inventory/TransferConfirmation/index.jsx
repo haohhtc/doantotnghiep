@@ -69,14 +69,8 @@ export default function TransferConfirmationPage() {
       axiosClient.get('/van-sale-advances', { skipCache: true }),
     ])
       .then(([transfersRes, advancesRes]) => {
-        // Backend findAll() tra ve theo id tang dan (thu tu tao) - sap lai moi nhat len dau de
-        // phieu vua gui/tao xong nam ngay Trang 1 thay vi roi xuong cuoi danh sach.
-        setTransfers(
-          transfersRes.data.data.filter((t) => t.status === 'IN_TRANSIT').sort((a, b) => b.id - a.id)
-        );
-        setAdvances(
-          advancesRes.data.data.filter((a) => a.status === 'DRAFT').sort((a, b) => b.id - a.id)
-        );
+        setTransfers(transfersRes.data.data.filter((t) => t.status === 'IN_TRANSIT'));
+        setAdvances(advancesRes.data.data.filter((a) => a.status === 'DRAFT'));
       })
       .catch((err) => message.error(err.response?.data?.message || 'Không tải được dữ liệu'))
       .finally(() => setLoading(false));
@@ -110,10 +104,13 @@ export default function TransferConfirmationPage() {
     return () => client.deactivate();
   }, []);
 
+  // Gop roi sap lai theo DUNG thoi gian tao thuc te (createdAt) - khong de nguyen 2 khoi rieng
+  // (het Dieu chuyen kho roi moi toi Ung hang) vi nhu vay 1 yeu cau moi gui van bi "ket" o cuoi,
+  // duoi het cac phieu cua loai kia du cu hon that.
   const combined = [
     ...transfers.map((t) => ({ ...t, type: 'TRANSFER', key: `T-${t.id}` })),
     ...advances.map((a) => ({ ...a, type: 'ADVANCE', key: `A-${a.id}` })),
-  ];
+  ].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
 
   // Dieu chuyen kho loc theo Kho DEN (buoc "kho dich xac nhan"), Ung hang loc theo chi nhanh cua
   // NVBH (backend tu "patch" employee.user.branch - xem VanSaleAdvanceService.enrichResolvedBranch()).

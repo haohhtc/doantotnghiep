@@ -1255,3 +1255,7 @@ Tất cả đã test qua API/WebSocket thật, build backend + bundle mobile đ�
 **Người dùng báo**: phiếu mới tạo/mới gửi luôn rơi xuống CUỐI danh sách thay vì lên đầu (đúng như ảnh chụp trước đó: UH0020 cũ nhất nằm trên, UH0023 mới nhất nằm dưới cùng) - cùng nguyên nhân với lỗi Kiểm kê kho đã sửa trước đây (2026-11-24): backend `findAll()` trả theo thứ tự id tăng dần, Frontend không tự sắp lại.
 
 **Đã sửa**: cả `Transfer/index.jsx` và `TransferConfirmation/index.jsx` - sắp lại `[...data].sort((a, b) => b.id - a.id)` ngay sau khi tải dữ liệu, đúng theo cách đã làm ở trang Kiểm kê kho.
+
+**Phát hiện thêm 1 lỗi sau khi người dùng test lại**: cách sửa trên CHƯA đủ cho 2 trang này - vì 2 trang gộp CHUNG 2 loại dữ liệu khác bảng (Điều chuyển kho + Ứng hàng) thành 1 danh sách (`combined = [...transfers, ...advances]`), sắp xếp riêng TỪNG mảng theo `id` rồi mới nối lại thành 2 khối tách biệt (hết khối Điều chuyển kho mới tới khối Ứng hàng) - nên 1 phiếu Ứng hàng vừa tạo vẫn bị "kẹt" ở dưới mọi phiếu Điều chuyển kho, dù cũ hơn thật. Lý do: `id` của 2 bảng khác nhau hoàn toàn độc lập, so sánh `id` giữa 2 loại không phản ánh đúng thời gian tạo thực tế.
+
+**Đã sửa lại cho đúng**: bỏ sắp theo `id` riêng từng mảng, chuyển sang sắp XUYÊN SUỐT cả danh sách đã gộp theo đúng `createdAt` (mốc thời gian tạo thực - trường có sẵn ở mọi entity qua `BaseEntity` + `@EnableJpaAuditing`, không cần thêm cột DB nào): `combined.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))` - lúc này phiếu nào mới tạo nhất (bất kể Loại) luôn đứng đầu tiên.
