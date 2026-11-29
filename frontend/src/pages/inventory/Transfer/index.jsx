@@ -14,6 +14,7 @@ const REASON_OPTIONS = [
   { value: 'REBALANCE', label: 'Cân đối tồn kho giữa các kho' },
   { value: 'REQUEST', label: 'Theo yêu cầu chi nhánh' },
   { value: 'CONSIGNMENT', label: 'Chuyển hàng ký gửi' },
+  { value: 'DAMAGE', label: 'Hàng lỗi/hư hỏng' },
 ];
 
 function reasonLabel(code) {
@@ -23,6 +24,7 @@ function reasonLabel(code) {
 function statusTag(status) {
   if (status === 'CLOSED') return <Tag color="green">Đã nhận hàng</Tag>;
   if (status === 'IN_TRANSIT') return <Tag color="blue">Đang vận chuyển</Tag>;
+  if (status === 'REJECTED') return <Tag color="red">Đã từ chối</Tag>;
   return <Tag color="gold">Nháp</Tag>;
 }
 
@@ -30,6 +32,7 @@ const STATUS_FILTER_OPTIONS = [
   { value: 'DRAFT', label: 'Nháp' },
   { value: 'IN_TRANSIT', label: 'Đang vận chuyển' },
   { value: 'CLOSED', label: 'Đã nhận hàng' },
+  { value: 'REJECTED', label: 'Đã từ chối' },
 ];
 
 // Buoc 1/2 cua Dieu chuyen kho (giong DMS that - man hinh rieng voi buoc Xac nhan di chuyen).
@@ -53,7 +56,16 @@ export default function TransferPage() {
   const [form] = Form.useForm();
   const [detailForm] = Form.useForm();
 
-  const warehouseOptions = warehouses.map((w) => ({ value: w.id, label: `${w.code} - ${w.name}` }));
+  // Ca "Kho di" lan "Kho den" deu loc theo DUNG Chi nhanh dang chon o Header (theo yeu cau nguoi
+  // dung - chi dieu chuyen GIUA cac kho trong CUNG 1 chi nhanh, vd Kho chinh <-> Kho Van, khong
+  // cho lien chi nhanh nua) - giu them kho dang duoc chon san khi sua (editingTransfer) de khong
+  // bi mat option neu sau do doi Chi nhanh khac, giong cach GoodsIssue/index.jsx da lam.
+  const fromWarehouseOptions = warehouses
+    .filter((w) => !selectedBranchId || w.branch?.id === selectedBranchId || w.id === editingTransfer?.fromWarehouse?.id)
+    .map((w) => ({ value: w.id, label: `${w.code} - ${w.name}` }));
+  const toWarehouseOptions = warehouses
+    .filter((w) => !selectedBranchId || w.branch?.id === selectedBranchId || w.id === editingTransfer?.toWarehouse?.id)
+    .map((w) => ({ value: w.id, label: `${w.code} - ${w.name}` }));
   const productOptions = products.map((p) => ({ value: p.id, label: `${p.code} - ${p.name}` }));
   const employeeOptions = employees.map((u) => ({ value: u.id, label: u.fullName || u.username }));
 
@@ -288,12 +300,12 @@ export default function TransferPage() {
             </Col>
             <Col span={8}>
               <Form.Item label="Kho đi" name="fromWarehouseId" rules={[{ required: true, message: 'Kho đi không được để trống' }]}>
-                <Select options={warehouseOptions} placeholder="Chọn kho đi" />
+                <Select options={fromWarehouseOptions} placeholder="Chọn kho đi" />
               </Form.Item>
             </Col>
             <Col span={8}>
               <Form.Item label="Kho đến" name="toWarehouseId" rules={[{ required: true, message: 'Kho đến không được để trống' }]}>
-                <Select options={warehouseOptions} placeholder="Chọn kho đến" />
+                <Select options={toWarehouseOptions} placeholder="Chọn kho đến" />
               </Form.Item>
             </Col>
             <Col span={8}>
