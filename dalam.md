@@ -1281,3 +1281,17 @@ Tất cả đã test qua API/WebSocket thật, build backend + bundle mobile đ�
 **Đã làm (App mobile)**: `advance-return/new.js` bỏ hẳn việc tự gọi `/confirm` ngay sau tạo phiếu Trả hàng - giờ cả Ứng hàng lẫn Trả hàng đều chỉ hiện "Đã gửi yêu cầu, đang chờ kho xác nhận". `NotificationContext.js` thêm xử lý `RETURN_CONFIRMED`/`RETURN_REJECTED` (đối xứng với Ứng hàng).
 
 **Đã build + test**: backend compile sạch, restart lại xác nhận migration V62 chạy thành công (`DbMigrate: Successfully applied 1 migration ... now at version v62`) và 2 endpoint `/van-sale-returns/{id}/confirm|reject` trả về 401 (đã nạp đúng route, chưa đăng nhập). Frontend `npm run build` sạch. Chưa test qua giao diện thật, chưa commit/push.
+
+## 🔔 App: có thông báo nhưng màn hình đang mở không tự cập nhật trạng thái realtime (2026-11-29)
+
+**Người dùng báo** (sau khi test thật luồng Trả hàng mới): bên App sau khi Web Xác nhận/Từ chối thì chỉ nhận được thông báo hệ thống (banner), còn màn hình danh sách/chi tiết phiếu đang mở sẵn thì KHÔNG tự cập nhật lại trạng thái - phải thoát ra vào lại mới thấy đúng.
+
+**Nguyên nhân**: `NotificationContext.js` nhận đúng sự kiện WebSocket (`ADVANCE_CONFIRMED`/`ADVANCE_REJECTED`/`RETURN_CONFIRMED`/`RETURN_REJECTED`) và bắn thông báo hệ thống, nhưng KHÔNG hề báo lại cho các màn hình khác biết để tự gọi lại API - `advance-return/index.js` chỉ tải lại khi MỚI VÀO màn (`useFocusEffect`), `[id].js` chỉ tải 1 lần lúc mount - cả 2 đều không hay biết gì khi đang đứng yên tại màn và sự kiện tới.
+
+**Đã sửa**: `NotificationContext` thêm `lastInventoryEvent` (object `{eventType, docNumber, at}`, đổi giá trị mỗi lần có sự kiện hợp lệ cho đúng nhân viên) và đưa vào `value` của Provider. `advance-return/index.js` + `[id].js` dùng `useNotifications()` lấy `lastInventoryEvent`, thêm `useEffect` gọi lại tải dữ liệu mỗi khi giá trị này đổi - không cần thoát màn ra vào lại nữa.
+
+**Đã kiểm tra**: xác nhận `NotificationProvider` đã bọc toàn bộ app ở `_layout.js` gốc nên `useNotifications()` gọi được an toàn từ 2 màn trên. Chưa test qua app thật (chỉ đọc code xác nhận logic đúng), do mobile không có cách build/lint độc lập dễ dàng trong môi trường hiện tại.
+
+## ✅ Xác nhận lại: dữ liệu Ứng/Trả hàng KHÔNG mất sau khi xử lý, chỉ chuyển trang (2026-11-29)
+
+**Người dùng hỏi** (kèm ảnh trang "Xác nhận di chuyển" rỗng "No data" sau khi xử lý xong phiếu cuối): lo dữ liệu có bị mất không. Đã kiểm tra trực tiếp trong DB: `TH0006` (REJECTED), `TH0007`/`TH0008` (CLOSED) đều còn nguyên vẹn - **không mất gì cả**, chỉ đúng như thiết kế: trang "Xác nhận di chuyển" CHỈ hiện phiếu đang chờ xử lý nên rỗng là đúng khi không còn phiếu nào pending; 3 phiếu trên giờ hiện đầy đủ ở trang "Chuyển hàng tồn kho" (mục Loại "Trả hàng").

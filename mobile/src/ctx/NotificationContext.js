@@ -39,6 +39,11 @@ export function NotificationProvider({ children }) {
   const employeeId = session?.employee?.id;
   const [notifications, setNotifications] = useState([]);
   const unreadCount = notifications.filter((n) => !n.read).length;
+  // Phat lai cho cac man hinh khac (vd advance-return/index.js, [id].js) biet "co 1 phieu Ung/Tra
+  // hang cua CHINH minh vua doi trang thai" de tu goi lai API tai du lieu - thong bao he thong
+  // (Notifications.scheduleNotificationAsync) chi la banner, KHONG tu lam man hinh dang mo cap
+  // nhat lai trang thai hien thi, phai dua vao gia tri nay (doi moi lan event hop le toi).
+  const [lastInventoryEvent, setLastInventoryEvent] = useState(null);
 
   // Xin quyen + tao Android notification channel 1 lan khi co nhan vien dang nhap.
   useEffect(() => {
@@ -94,6 +99,7 @@ export function NotificationProvider({ children }) {
                 : `Phiếu ${label.toLowerCase()} của bạn đã được kho xác nhận.`);
 
           Notifications.scheduleNotificationAsync({ content: { title, body }, trigger: null }).catch(() => {});
+          setLastInventoryEvent({ eventType, docNumber, at: Date.now() });
 
           setNotifications((prev) =>
             [
@@ -119,7 +125,7 @@ export function NotificationProvider({ children }) {
   }
 
   return (
-    <NotificationContext.Provider value={{ notifications, unreadCount, markAllRead }}>
+    <NotificationContext.Provider value={{ notifications, unreadCount, markAllRead, lastInventoryEvent }}>
       {children}
     </NotificationContext.Provider>
   );

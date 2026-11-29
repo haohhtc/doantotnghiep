@@ -1,8 +1,9 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useFocusEffect, router } from 'expo-router';
 import { View, Text, FlatList, Pressable, StyleSheet, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSession } from '../../../ctx/SessionContext';
+import { useNotifications } from '../../../ctx/NotificationContext';
 import { apiClient, errorMessage } from '../../../api/client';
 
 const STATUS_LABEL = {
@@ -18,6 +19,7 @@ const STATUS_LABEL = {
 export default function AdvanceReturnHistory() {
   const { session } = useSession();
   const employee = session?.employee;
+  const { lastInventoryEvent } = useNotifications();
 
   const [mode, setMode] = useState('advance'); // 'advance' | 'return'
   const [tickets, setTickets] = useState([]);
@@ -50,6 +52,13 @@ export default function AdvanceReturnHistory() {
       load();
     }, [load])
   );
+
+  // Man hinh dang MO san (focus) khi Web vua Xac nhan/Tu choi se khong tu nhan duoc du lieu moi -
+  // useFocusEffect o tren chi chay luc VAO man, khong chay khi dang dung yen o day. Nghe them
+  // lastInventoryEvent (NotificationContext) de tu tai lai ngay, khong can thoat ra vao lai.
+  useEffect(() => {
+    if (lastInventoryEvent) load();
+  }, [lastInventoryEvent, load]);
 
   return (
     <View style={styles.container}>

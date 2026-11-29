@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useLocalSearchParams } from 'expo-router';
 import { View, Text, StyleSheet, ActivityIndicator, ScrollView } from 'react-native';
 import { apiClient, errorMessage } from '../../../api/client';
+import { useNotifications } from '../../../ctx/NotificationContext';
 
 const STATUS_LABEL = { DRAFT: 'Chờ xác nhận', CLOSED: 'Đã duyệt', REJECTED: 'Đã từ chối' };
 
@@ -10,6 +11,7 @@ const STATUS_LABEL = { DRAFT: 'Chờ xác nhận', CLOSED: 'Đã duyệt', REJEC
 // da duyet/tu choi thi khoa lai.
 export default function AdvanceReturnDetail() {
   const { id, mode } = useLocalSearchParams();
+  const { lastInventoryEvent } = useNotifications();
   const [ticket, setTicket] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -21,7 +23,9 @@ export default function AdvanceReturnDetail() {
       .then((res) => setTicket(res.data.data))
       .catch((e) => setError(errorMessage(e)))
       .finally(() => setLoading(false));
-  }, [id, mode]);
+    // Nghe them lastInventoryEvent: man chi tiet dang MO san khi Web Xac nhan/Tu choi se khong tu
+    // biet, phai dua vao day de tai lai ngay - xem advance-return/index.js.
+  }, [id, mode, lastInventoryEvent]);
 
   if (loading) return <ActivityIndicator style={{ marginTop: 40 }} />;
   if (error) return <Text style={styles.error}>{error}</Text>;
