@@ -1385,3 +1385,19 @@ Tất cả đã test qua API/WebSocket thật, build backend + bundle mobile đ�
 **Đã sửa**: `NotificationContext.js` thêm nhóm `ORDER_EVENTS = ['ORDER_CONFIRMED']` vào danh sách lắng nghe, hiện thông báo "Đơn hàng đã được xác nhận" kèm số đơn - cùng cơ chế banner hệ thống + cập nhật `lastInventoryEvent` (để màn hình đang mở tự tải lại) y hệt Ứng/Trả hàng đã có.
 
 **Xác nhận đường đi dữ liệu đúng**: lúc đầu lo App tạo đơn Pre-order không gửi kèm `salesmanId` (NVBH nào) thì thông báo sẽ không biết gửi cho ai - kiểm tra lại `SalesOrderService.applyDto()` thấy Backend đã tự suy ra đúng NVBH từ Tuyến bán hàng gán cho Khách hàng (`customerService.findRouteInfo()`) nếu client không gửi kèm - không cần sửa gì thêm, đường đi dữ liệu đã đúng sẵn.
+
+## 📍 "Khách hàng hôm nay" theo Tuyến + Tuần + nút "Kết thúc ghé thăm" thật (2026-12-05)
+
+**Yêu cầu**: NVBH đăng nhập chỉ thấy Khách hàng thuộc đúng Tuyến mình đang được gán, VÀ đúng lịch ghé thăm (Thứ + Tuần cụ thể trong năm) của tuần hiện tại - sai Tuyến hoặc sai lịch thì không hiện. Bấm "Kết thúc ghé thăm" (màn `customers/visit.js`) thì khách đó ẩn luôn trong ngày.
+
+**Phát hiện quan trọng**: dữ liệu lịch ghé thăm (Thứ trong tuần + các Tuần cụ thể trong năm - `RouteMasterOutlet.monday..sunday` + `visit_weeks`, migration V40 từ trước) **đã có sẵn và đầy đủ cho cả 500 khách hàng** - đang được dùng để hiện tag "Đúng tuyến/Trái tuyến" (cảnh báo nhẹ) lúc tạo Đơn hàng, nhưng CHƯA từng dùng để lọc/ẩn khách hàng ở đâu cả. Nút "Kết thúc ghé thăm" ở `customers/visit.js` cũng đã có sẵn giao diện (yêu cầu tv2 từ trước) nhưng chỉ là `router.back()` thuần - comment ghi rõ "chưa cần lưu ngày giờ ghé thăm ở v1 này" - khớp đúng với việc người dùng nhớ "lúc trước có làm" nhưng chưa xong.
+
+**Đã làm (backend)**:
+- Entity mới `RouteVisitLog` (migration V67) - ghi nhận "NVBH X đã kết thúc ghé thăm Khách hàng Y vào ngày Z" (unique 3 cột, bấm lại trong ngày không lỗi, coi như đã ghi).
+- `RouteVisibilityService.visibleCustomerIdsForCurrentUser()` - chỉ áp dụng cho Nhân viên loại NVBH: lấy (các) Tuyến đang được gán HÔM NAY (`RouteSalesmanAssignment`, lọc theo effectiveDate/endDate như đã làm cho Chi nhánh trước đây) → lọc khách hàng theo đúng Thứ trong tuần + đúng Tuần ISO hiện tại (**dùng CHUNG công thức với `computeVisitType()` ở Frontend** để khớp đúng tag "Đúng tuyến/Trái tuyến" đã có, không lệch 2 nơi) → trừ đi khách đã "Kết thúc ghé thăm" hôm nay.
+- `RouteVisitController`: `POST /api/route-visits` ghi nhận kết thúc ghé thăm.
+- **Quan trọng - giới hạn phạm vi lọc để không phá tính năng cũ**: `GET /api/customers` mặc định vẫn trả FULL danh sách như trước (dùng cho mọi nơi CHỌN khách hàng, vd lúc Tạo đơn hàng - vẫn tạo được đơn cho khách "trái tuyến/trái tuần" như thiết kế gốc, chỉ cảnh báo bằng tag, không chặn). CHỈ khi gọi kèm `?todayOnly=true` (đúng param App dùng ở màn "Khách hàng") mới áp dụng lọc trên - tránh vô tình chặn luôn cả việc tạo đơn bán hàng đột xuất ngoài lịch.
+
+**Đã làm (mobile)**: `customers/index.js` gọi `GET /customers?todayOnly=true`; `customers/visit.js` nút "Kết thúc ghé thăm" giờ gọi thật `POST /api/route-visits` rồi mới quay lại màn danh sách (tự tải lại nhờ `useFocusEffect` sẵn có, không cần code thêm).
+
+**Đã test qua API thật**: xác nhận EMP-sale01 (Tuyến R-HCM-01) hôm nay (Thứ 7, tuần ISO 49) đúng là KHÔNG có khách hàng nào lên lịch (đã kiểm tra chéo bằng SQL trực tiếp - dữ liệu mẫu hiện tại không có dòng nào lên lịch đúng tuần 49, không phải lỗi code). Test riêng API "Kết thúc ghé thăm": gọi 2 lần liên tiếp cho cùng khách hàng trong ngày - chỉ tạo đúng 1 dòng ghi nhận (không lỗi trùng, đã dọn dữ liệu test). Xác nhận `GET /customers` (không kèm `todayOnly`) vẫn trả đủ 480 khách như cũ. Build backend sạch.
