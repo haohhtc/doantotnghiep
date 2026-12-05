@@ -1,3 +1,23 @@
+# Microservice: dang ky vao Service Registry (discovery-server, cong 8761) voi ten
+# "erp-qlkho-backend" - API Gateway (cong 8000) dinh tuyen /api/** toi day theo ten nay.
+# Registry chua bat thi Backend VAN chay binh thuong (chi log canh bao ket noi lai dinh ky).
+# Tat han: EUREKA_ENABLED=false.
+eureka:
+  client:
+    enabled: ${EUREKA_ENABLED:true}
+    service-url:
+      defaultZone: ${EUREKA_SERVER_URL:http://localhost:8761/eureka}
+  instance:
+    prefer-ip-address: true
+    lease-renewal-interval-in-seconds: 5
+    lease-expiration-duration-in-seconds: 15
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
 spring:
   application:
     name: erp-qlkho-backend
@@ -8,10 +28,18 @@ spring:
       ddl-auto: validate   # schema quan ly boi Flyway, khong de Hibernate tu sinh
     show-sql: false
     open-in-view: false
+    properties:
+      hibernate:
+        # Nhieu entity (SalesOrder, DeliveryOrder, Invoice...) co quan he EAGER - khong co dong
+        # nay, Hibernate N+1: load rieng 1 query cho MOI quan he cua MOI dong (vd GET toan bo
+        # sales_order ~6000 dong co the mat >100s). default_batch_fetch_size gom nhom cac lookup
+        # giong nhau thanh 1 query "WHERE id IN (...)" - giam con vai chuc query thay vi hang chuc
+        # nghin, khong doi logic/du lieu tra ve, chi doi CACH Hibernate truy van.
+        default_batch_fetch_size: 100
   flyway:
-    enabled: true
-    baseline-on-migrate: true
-    locations: classpath:db/migration
+    # Tat Flyway tu chay cua Spring Boot (no chi chay tren 1 datasource @Primary = 1 tenant) - thay
+    # bang vong lap migrate TUNG database tenant trong tenant/TenantDataSourceConfig.java.
+    enabled: false
 
 server:
   port: ${SERVER_PORT:8080}
@@ -21,7 +49,31 @@ app:
     secret: ${JWT_SECRET:change-me-to-a-long-random-secret}
     expiration-ms: ${JWT_EXPIRATION_MS:86400000}
   cors:
-    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
+    # Mac dinh cho phep moi IP LAN pho bien (192.168.x.x / 10.x.x.x) + localhost, moi cong - khong
+    # can doi bien CORS_ALLOWED_ORIGINS moi lan doi mang Wi-Fi khi test App Van-Sale ban web.
+    # Them *.trycloudflare.com de Web mo qua Cloudflare Tunnel (quick tunnel, link doi moi moi lan
+    # chay lai cloudflared) cung goi API duoc - khong thi bi chan CORS, dang nhap khong duoc.
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:*,http://127.0.0.1:*,http://192.168.*.*:*,http://10.*.*.*:*,https://*.trycloudflare.com}
+  # Danh sach Cong ty (tenant) - moi Cong ty la 1 bo database vat ly rieng (Web OLTP / DWH / App),
+  # cung nam tren 2 MySQL server san co (mysql-oltp chua WEB_* + APP_*, mysql-dw chua DWH_*).
+  # Co dinh 3 tenant theo pham vi do an - khong co man hinh them/xoa tenant. Tenant dau tien la mac
+  # dinh khi request khong gui header X-Tenant (giu tuong thich nguoc voi client cu).
+  tenants:
+    - code: ORN
+      name: Orion Việt Nam
+      web-db: WEB_ORN
+      dwh-db: DWH_ORN
+      app-db: APP_ORN
+    - code: ACE
+      name: Acecook Việt Nam
+      web-db: WEB_ACE
+      dwh-db: DWH_ACE
+      app-db: APP_ACE
+    - code: BEL
+      name: Bel Việt Nam
+      web-db: WEB_BEL
+      dwh-db: DWH_BEL
+      app-db: APP_BEL
 
 springdoc:
   swagger-ui:

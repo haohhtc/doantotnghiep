@@ -1,0 +1,26 @@
+server:
+  port: ${PORT:8761}
+
+spring:
+  application:
+    name: discovery-server
+
+eureka:
+  instance:
+    hostname: ${EUREKA_HOSTNAME:localhost}
+  client:
+    # Ban than Registry khong tu dang ky / khong lay danh sach tu Registry khac (chay 1 node).
+    register-with-eureka: false
+    fetch-registry: false
+  server:
+    # Tat "self-preservation" cho moi truong dev/demo: tat 1 service la Dashboard bo no khoi danh
+    # sach sau vai giay (bat thi Eureka giu instance "chet" rat lau de phong mang chap chon).
+    enable-self-preservation: false
+    eviction-interval-timer-in-ms: 5000
+    wait-time-in-ms-when-sync-empty: 0
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

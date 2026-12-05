@@ -1,0 +1,153 @@
+/* Reset margin/padding mac dinh cua browser - neu khong Sider se bi ho le trai/tren
+   do UA stylesheet dat margin: 8px cho body theo mac dinh. */
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* Table style kieu OMS: header nen xanh navy sam, chu trang - xem pages/vendors,
+   pages/warehouses, pages/uoms, pages/category/ProductCategory. */
+.ant-table-thead > tr > th {
+  background-color: #1b365d !important;
+  color: #ffffff !important;
+}
+
+.ant-table-thead > tr > th.ant-table-cell-fix-left,
+.ant-table-thead > tr > th.ant-table-cell-fix-right {
+  background-color: #1b365d !important;
+}
+
+.ant-table-thead th.ant-table-column-has-sorters:hover {
+  background-color: #24466f !important;
+}
+
+.ant-table-thead .anticon,
+.ant-table-column-sorter-inner .anticon {
+  color: rgba(255, 255, 255, 0.85) !important;
+}
+
+/* An icon "hien mat khau" / autofill mac dinh cua trinh duyet (Edge, Chrome) tren
+   input[type=password]. Icon nay chong len icon con mat tuy chinh cua Ant Design
+   Input.Password va chi hien ro o dark mode (phu thuoc color-scheme), lam khung
+   Password bi hep hon khung Input thuong - xem pages/Login. */
+input[type='password']::-ms-reveal,
+input[type='password']::-ms-clear {
+  display: none;
+}
+
+input::-webkit-credentials-auto-fill-button,
+input::-webkit-strong-password-auto-fill-button {
+  visibility: hidden;
+  display: none !important;
+  pointer-events: none;
+  position: absolute;
+  right: 0;
+}
+
+/* In Phieu giao hang/Phieu xuat kho tong (pages/sales/PrintedNote) - #print-area duoc render qua
+   React Portal thang vao document.body (SIBLING cua #root, xem printPortalEl trong component),
+   khong phai con chau cua #root. Khi KHONG in, #print-area luon an (noi dung chi duoc render tam
+   thoi luc bam nut In, xem handlePrint). */
+#print-area {
+  display: none;
+}
+
+@media print {
+  /* An HAN #root (toan bo dashboard: sidebar, bang, bo loc...) - display:none that su KHONG con
+     chiem cho trong layout, khac voi ky thuat "visibility:hidden cho body *" trung truoc day: cach
+     cu van de nguyen chieu cao that cua ca trang dashboard (chi an mat, khong an cho) nen trinh
+     duyet van phan trang theo chieu cao do, sinh du trang trang (vd 1 don 1 trang noi dung nhung
+     preview hien toi 3 trang). Vi #print-area la sibling cua #root (khong phai con chau), an #root
+     khong anh huong gi den #print-area. */
+  #root {
+    display: none !important;
+  }
+  #print-area {
+    display: block;
+  }
+  .print-page {
+    page-break-after: always;
+  }
+  .print-page:last-child {
+    page-break-after: auto;
+  }
+}
+
+.print-header {
+  margin-bottom: 12px;
+}
+.print-header-company {
+  font-size: 12px;
+  margin-bottom: 8px;
+}
+.print-title {
+  text-align: center;
+  margin: 8px 0;
+}
+.print-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+  margin-bottom: 4px;
+}
+.print-subtitle {
+  font-size: 12px;
+  font-style: italic;
+  margin-bottom: 8px;
+}
+.print-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.print-table th,
+.print-table td {
+  border: 1px solid #000;
+  padding: 4px 8px;
+}
+.print-totals {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 700;
+  margin: 8px 0;
+}
+.print-words {
+  font-size: 13px;
+  font-style: italic;
+  margin-bottom: 12px;
+}
+.print-table tfoot td {
+  font-weight: 700;
+}
+.print-signatures {
+  display: flex;
+  justify-content: space-around;
+  margin-top: 40px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+}
+.print-sign-hint {
+  font-weight: 400;
+  font-style: italic;
+  font-size: 12px;
+  margin-top: 60px;
+}
+
+/* Man hinh "Phieu in nhanh" - thu gon khoang cach giua cac truong loc (antd mac dinh
+   margin-bottom: 24px cho moi Form.Item, qua rong khien phai cuon moi thay luoi). */
+.printed-note-filter-form .ant-form-item {
+  margin-bottom: 8px;
+}
+.printed-note-filter-form .ant-form-item-label {
+  padding-bottom: 2px;
+}
+.printed-note-filter-card .ant-card-body {
+  padding-top: 10px;
+  padding-bottom: 4px;
+}

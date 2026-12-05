@@ -20,7 +20,21 @@
     <properties>
         <java.version>17</java.version>
         <lombok.version>1.18.34</lombok.version>
+        <spring-cloud.version>2023.0.3</spring-cloud.version>
     </properties>
+
+    <!-- Spring Cloud (Eureka client) - cung phien ban voi discovery-server / api-gateway. -->
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>org.springframework.cloud</groupId>
+                <artifactId>spring-cloud-dependencies</artifactId>
+                <version>${spring-cloud.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
 
     <dependencies>
         <!-- Web -->
@@ -82,11 +96,36 @@
             <version>2.6.0</version>
         </dependency>
 
+        <!-- Email Config (V28) - KHONG gui email that trong project nay, chi khai bao dependency
+             cho du kien ha tang - xem tonghop.md muc "Quan tri". -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-mail</artifactId>
+        </dependency>
+
+        <!-- WebSocket (STOMP) - bao Web tu lam moi Ton kho + hien thong bao real-time khi App
+             Van-Sale co giao dich moi (xem config/WebSocketConfig.java). -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-websocket</artifactId>
+        </dependency>
+
         <!-- Boilerplate reduction -->
         <dependency>
             <groupId>org.projectlombok</groupId>
             <artifactId>lombok</artifactId>
             <optional>true</optional>
+        </dependency>
+
+        <!-- Microservice: tu dang ky vao Service Registry (discovery-server) de API Gateway tim
+             theo ten "erp-qlkho-backend"; actuator cung cap /actuator/health cho Eureka/Docker. -->
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-starter-netflix-eureka-client</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
         </dependency>
 
         <!-- Test -->
