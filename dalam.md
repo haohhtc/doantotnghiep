@@ -1353,3 +1353,27 @@ Tất cả đã test qua API/WebSocket thật, build backend + bundle mobile đ�
 **Đã sửa**: thêm TTL 2 phút cho `groupCache` (giống `axiosClient.js` đã làm cho cache GET chung) - tự làm mới sau 2 phút thay vì giữ mãi mãi, không cần người dùng tự F5 lại trang. Dùng chung 1 file nên tự động áp dụng cho cả 4 trang đang gọi `fetchUomOptions()`: Đơn hàng bán, Yêu cầu bán hàng, Trả hàng khách, Phiếu nhập kho khác.
 
 **Cách xử lý ngay cho tv2** (không cần đợi deploy lại): F5 tải lại tab đang mở là đủ, cache chỉ nằm trong bộ nhớ JS của tab đó.
+
+## 🏗️ tv2 push kiến trúc Multi-tenant + Microservice (Eureka/Gateway) - thiết lập lại local dev (2026-12-05)
+
+**tv2 push 1 thay đổi rất lớn** (151 file, +8222/-764 dòng): tách hệ thống thành nhiều Công ty (tenant) dùng chung code - 3 mã **ORN** (Orion), **ACE** (Acecook), **BEL** (Bel), mỗi Công ty 1 bộ database vật lý riêng (`WEB_ORN`/`WEB_ACE`/`WEB_BEL`). Thêm `discovery-server` (Eureka, cổng 8761) + `api-gateway` (cổng 8000) chuẩn bị cho deploy thật lên Oracle Cloud (`deploy/docker-compose.prod.yml`) - cục bộ (local dev) KHÔNG cần 2 cái này, Backend tự chạy binh thường, chỉ log cảnh báo nếu Eureka chưa bật.
+
+**Phải làm lại môi trường local để chạy được**:
+1. Backend đổi hẳn sang multi-tenant: `spring.flyway.enabled=false`, thay bằng vòng lặp tự migrate TỪNG database tenant lúc khởi động (`TenantDataSourceConfig`) - **nếu thiếu 1 trong 3 database `WEB_ORN/WEB_ACE/WEB_BEL` thì Backend không khởi động được** (báo lỗi ngay, không tự tạo database).
+2. Đã tạo `WEB_ORN` = bản sao TOÀN BỘ dữ liệu cũ (`erp_qlkho_oltp`, giữ nguyên không xóa bản gốc) - coi `WEB_ORN` là "Orion", công ty chính đang test từ trước giờ. `WEB_ACE`/`WEB_BEL` tạo mới bằng script có sẵn `scripts/provision-tenant.sh` (chỉ chép cấu trúc + dữ liệu dùng chung như Tài khoản/Chi nhánh/Khách hàng..., KHÔNG chép Sản phẩm/Tồn kho/Đơn hàng - 2 công ty này tự vận hành độc lập từ đầu).
+3. Phát hiện thêm 1 lỗi phải sửa: user MySQL `erp_user` ban đầu KHÔNG có quyền trên 3 database mới - phải `GRANT ALL ON WEB_%.*` theo đúng pattern tv2 đã viết sẵn ở `deploy/mysql-init/oltp-grants.sql`.
+4. Backend sau khi sửa quyền: khởi động sạch, tự migrate cả 3 tenant lên V66 (mới nhất) thành công.
+
+**Lưu ý QUAN TRỌNG về tài khoản**: migration mới `V65` đổi **MẬT KHẨU TẤT CẢ tài khoản** thành `Test@123` (comment ghi rõ theo yêu cầu người dùng ngày 2026-12-05) và đổi tên `manager` → **`adminHO`**. Mật khẩu demo cũ (`admin123`) không còn dùng được. Thêm mô hình quản trị 2 cấp: `adminHO` (ADMIN, xem hết mọi Chi nhánh) và `adminNPP_<mã chi nhánh>` (role mới `NPP_ADMIN`, chỉ 1 Chi nhánh) - tự sinh 3 tài khoản `adminNPP_CN-HCM`/`adminNPP_CN-HN`/`adminNPP_CN_DN` cho 3 chi nhánh hiện có.
+
+## 🔒 Nhân viên trên App chỉ được TẠO đơn Pre-order, Sửa/Xóa/Xác nhận phải làm trên Web (2026-12-05)
+
+**Yêu cầu**: NVBH dùng App chỉ có quyền đặt hàng (tạo đơn Pre-order) - sau đó phải đợi phía Web xác nhận/sửa/xóa, không được tự làm trên App (trước đó màn "Chi tiết đơn" Pre-order trên App vẫn hiện đủ 3 nút Sửa đơn/Xóa đơn/Xác nhận khi đơn còn "Chờ xác nhận").
+
+**Đã sửa (backend, chặn THẬT chứ không chỉ ẩn nút)**: `SalesOrderService` thêm `requireWebForPreOrder()` - áp dụng cho `update()`/`delete()`/`confirm()`: nếu đơn là `PRE_ORDER` VÀ request đến từ App (`TenantContext.getSource() == APP`, do `TenantRoutingFilter` đọc header `X-Client: APP` mà tv2 vừa thêm) thì từ chối thẳng, dù ai đó cố gọi thẳng API cũng không lách được. Đơn Van-Sales (`STANDARD`) không cần chặn thêm vì đã tự động CONFIRMED ngay lúc tạo (tính năng mới của tv2) nên `requirePending()` sẵn có đã tự chặn sửa/xóa lại.
+
+**Phía mobile**: tv2 đã tự làm song song gần như cùng lúc (commit `6041401` "bo nut Sua/Xoa/Xac nhan o chi tiet don Pre-order va Van Sale") - bỏ hẳn 3 nút ở CẢ `preorder/[id].js` lẫn `vansale/[id].js`. Đã kéo về dùng bản của tv2 (bỏ bản mình tự sửa trùng ý để tránh conflict), chỉ bổ sung thêm: xóa luôn 2 file giờ không còn ai trỏ tới (`preorder/edit.js`, `vansale/edit.js` - dead code do nút "Sửa đơn" dẫn tới đã bị gỡ).
+
+**Đã test qua API thật**: tạo 1 đơn Pre-order test, gọi `/confirm` và `/{id}` (DELETE) kèm header `X-Client: APP` → đều bị từ chối đúng thông báo; gọi lại KHÔNG kèm header (= Web) → thành công bình thường. Đã dọn đơn test sau khi xác nhận. Build backend + frontend đều sạch.
+
+**Lưu ý**: trong lúc làm, tv2 còn push thêm 1 đợt (build APK qua EAS, deploy Web lên Vercel, script `start-all`/`stop-all` bật/tắt toàn bộ hệ thống 1 lần bấm) - không liên quan trực tiếp phần đang làm, chỉ ghi nhận đã kéo về đầy đủ, không conflict gì thêm.
