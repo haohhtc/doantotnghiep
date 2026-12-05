@@ -1,14 +1,13 @@
 import { useCallback, useState } from 'react';
 import { useFocusEffect, useLocalSearchParams, router } from 'expo-router';
-import { View, Text, Pressable, StyleSheet, ActivityIndicator, ScrollView, Alert } from 'react-native';
+import { View, Text, Pressable, StyleSheet, ActivityIndicator, ScrollView } from 'react-native';
 import { apiClient, errorMessage } from '../../api/client';
 import { computeLine, taxRateOf } from '../../utils/pricing';
 
 const STATUS_LABEL = { PENDING: 'Chờ xác nhận', CONFIRMED: 'Đã xác nhận', CANCELLED: 'Đã hủy' };
 
-// Xem chi tiet day du 1 don Pre-order. PENDING: cho sua/xoa/xac nhan (dung API update/delete da co
-// san, chi cho phep khi con PENDING - xem SalesOrderService.requirePending()). CONFIRMED: di tiep
-// chuoi Don giao hang -> Hoa don (truong hop pho bien 1 don = 1 dot giao).
+// Xem chi tiet day du 1 don Pre-order. PENDING: chi xem (KHONG co nut Sua/Xoa/Xac nhan tren App -
+// don do Web xu ly). CONFIRMED: di tiep chuoi Don giao hang -> Hoa don (1 don = 1 dot giao).
 export default function PreorderDetail() {
   const { id } = useLocalSearchParams();
   const [order, setOrder] = useState(null);
@@ -50,40 +49,6 @@ export default function PreorderDetail() {
       load();
     }, [load])
   );
-
-  async function handleConfirmOrder() {
-    setActing(true);
-    setError(null);
-    try {
-      await apiClient.post(`/api/sales-orders/${id}/confirm`);
-      load();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setActing(false);
-    }
-  }
-
-  function handleDelete() {
-    Alert.alert('Xóa đơn', `Xóa đơn ${order.docNumber}?`, [
-      { text: 'Hủy', style: 'cancel' },
-      {
-        text: 'Xóa',
-        style: 'destructive',
-        onPress: async () => {
-          setActing(true);
-          setError(null);
-          try {
-            await apiClient.delete(`/api/sales-orders/${id}`);
-            router.back();
-          } catch (e) {
-            setError(errorMessage(e));
-            setActing(false);
-          }
-        },
-      },
-    ]);
-  }
 
   async function handleCreateDeliveryOrder() {
     setActing(true);
@@ -175,23 +140,7 @@ export default function PreorderDetail() {
 
       {error ? <Text style={styles.error}>{error}</Text> : null}
 
-      {order.status === 'PENDING' ? (
-        <View style={styles.actionRow}>
-          <Pressable
-            style={[styles.actionBtn, styles.editBtn]}
-            onPress={() => router.push({ pathname: '/preorder/edit', params: { id } })}
-            disabled={acting}
-          >
-            <Text style={styles.actionBtnText}>Sửa đơn</Text>
-          </Pressable>
-          <Pressable style={[styles.actionBtn, styles.deleteBtn]} onPress={handleDelete} disabled={acting}>
-            <Text style={styles.actionBtnText}>Xóa đơn</Text>
-          </Pressable>
-          <Pressable style={[styles.actionBtn, styles.confirmBtn]} onPress={handleConfirmOrder} disabled={acting}>
-            {acting ? <ActivityIndicator color="#fff" /> : <Text style={styles.actionBtnText}>Xác nhận</Text>}
-          </Pressable>
-        </View>
-      ) : order.status === 'CONFIRMED' ? (
+      {order.status === 'CONFIRMED' ? (
         <View style={styles.stepBox}>
           {!deliveryOrder && activeInvoice ? (
             // Du lieu cu/bat thuong: da co Hoa don hieu luc nhung khong co Don giao hang nao (xem
@@ -248,12 +197,10 @@ const styles = StyleSheet.create({
   totalRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 10, borderTopWidth: 2, borderTopColor: '#1677ff' },
   totalLabel: { fontWeight: '700' },
   totalValue: { fontWeight: '700', color: '#1677ff' },
-  actionRow: { flexDirection: 'row', gap: 8, marginTop: 20 },
   stepBox: { marginTop: 20, padding: 12, backgroundColor: '#f5f5f5', borderRadius: 8 },
   stepLabel: { marginBottom: 8, color: '#333' },
   stepLabelDone: { marginBottom: 0, color: '#389e0d', fontWeight: '700' },
   actionBtn: { flex: 1, borderRadius: 8, padding: 12, alignItems: 'center' },
-  editBtn: { backgroundColor: '#1677ff' },
   deleteBtn: { backgroundColor: '#d4380d' },
   confirmBtn: { backgroundColor: '#389e0d' },
   actionBtnText: { color: '#fff', fontWeight: '600' },
