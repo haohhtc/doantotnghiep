@@ -38,6 +38,11 @@ public class Branch extends BaseEntity {
     @Column(nullable = false)
     private boolean active = true;
 
+    // Chi nhanh HO (Tru so chinh) - toan Cong ty chi DUNG 1 (UNIQUE o DB qua cot sinh ho_flag, xem
+    // V64__branch_head_office.sql). Kieu Boolean (khong phai boolean) de JSON ra dung ten "isHo".
+    @Column(name = "is_ho", nullable = false)
+    private Boolean isHo = false;
+
     // Cap to chuc cha (nullable o DB de an toan migrate, nhung luon duoc backfill/bat buoc chon
     // khi tao moi - xem BranchDto/BranchService) - xem V12__company_setup.sql.
     @ManyToOne(fetch = FetchType.EAGER)

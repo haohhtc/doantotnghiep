@@ -14,10 +14,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useSession } from '../../ctx/SessionContext';
 import { apiClient, errorMessage } from '../../api/client';
-import { isValidDateString } from '../../utils/date';
+import { isValidDateString, todayLocal } from '../../utils/date';
 import { computeLine, taxRateOf } from '../../utils/pricing';
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = todayLocal;
 
 // Buoc 1 "them san pham vao gio" (yeu cau tv2, giong anh tham khao "Danh sach hang hoa - Giao
 // sau"): stepper +/- thay vi go tay so luong, gia tu dong tra ve theo bang gia. Buoc 2 (xem lai +
@@ -34,7 +34,7 @@ export default function NewPreorder() {
   const [mainWarehouseId, setMainWarehouseId] = useState(null);
 
   const [customerId, setCustomerId] = useState(presetCustomerId ? Number(presetCustomerId) : null);
-  const [deliveryDate, setDeliveryDate] = useState('');
+  const [deliveryDate, setDeliveryDate] = useState(todayLocal());
   const [quantities, setQuantities] = useState({});
   const [prices, setPrices] = useState({});
 
@@ -202,9 +202,12 @@ export default function NewPreorder() {
       <Text style={styles.label}>Ngày giao hàng (YYYY-MM-DD)</Text>
       <TextInput
         style={styles.input}
-        placeholder="2026-10-20"
+        placeholder={todayLocal()}
         value={deliveryDate}
-        onChangeText={setDeliveryDate}
+        onChangeText={(v) => {
+          setDeliveryDate(v);
+          if (error) setError(null);
+        }}
       />
 
       {error ? <Text style={styles.error}>{error}</Text> : null}

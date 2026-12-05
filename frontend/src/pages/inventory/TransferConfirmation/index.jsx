@@ -7,6 +7,7 @@ import TableToolbar from '../../../components/TableToolbar';
 import axiosClient from '../../../api/axiosClient';
 import { hasPermission } from '../../../utils/auth';
 import { useBranch } from '../../../contexts/BranchContext';
+import { getTenantCode } from '../../../state/tenantStore';
 
 const WS_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080/api').replace(/\/api\/?$/, '') + '/ws';
 
@@ -129,9 +130,10 @@ export default function TransferConfirmationPage() {
           'RETURN', 'RETURN_CONFIRMED', 'RETURN_REJECTED',
         ];
         client.subscribe('/topic/inventory', (msg) => {
-          const { eventType, branchId } = JSON.parse(msg.body);
+          const { eventType, branchId, tenant } = JSON.parse(msg.body);
+          if (tenant && tenant !== getTenantCode()) return;
           if (!REFRESH_EVENTS.includes(eventType)) return;
-          if (branchId != null && Number(branchId) !== selectedBranchIdRef.current) return;
+          if (branchId != null && selectedBranchIdRef.current != null && Number(branchId) !== selectedBranchIdRef.current) return;
           loadDataRef.current();
         });
       },

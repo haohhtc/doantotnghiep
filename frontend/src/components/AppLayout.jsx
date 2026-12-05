@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Layout, Menu, Space, Button, Breadcrumb, Avatar, Badge, Popover, List, Typography, Empty } from 'antd';
+import { Layout, Menu, Space, Button, Breadcrumb, Avatar, Badge, Popover, List, Typography, Empty, Alert } from 'antd';
 import {
   HomeOutlined, AppstoreOutlined, ShoppingCartOutlined,
   DatabaseOutlined, SafetyOutlined, LogoutOutlined, MenuFoldOutlined,
@@ -13,6 +13,8 @@ import SockJS from 'sockjs-client';
 import { getCurrentUser, hasPermission } from '../utils/auth';
 import { BranchProvider, useBranch } from '../contexts/BranchContext';
 import BranchSelector from './BranchSelector';
+import { CompanyProvider } from '../contexts/CompanyContext';
+import { getTenantCode } from '../state/tenantStore';
 
 const { Text } = Typography;
 
@@ -28,7 +30,10 @@ const NOTIF_EVENT_LABEL = {
   VAN_SALE: 'vừa tạo đơn Van Sale',
   ADVANCE: 'vừa tạo phiếu Ứng hàng',
   RETURN: 'vừa tạo phiếu Trả hàng',
+  ORDER_CREATED: 'vừa tạo đơn hàng',
 };
+// Tin chi de cac trang tu tai lai du lieu (ton kho doi, don duoc sua/duyet/huy) - khong dua vao chuong.
+const NOTIF_SILENT_EVENTS = ['STOCK_CHANGED', 'ORDER_UPDATED', 'ORDER_CONFIRMED', 'ORDER_CANCELLED', 'ORDER_DELETED'];
 const NOTIF_WS_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080/api').replace(/\/api\/?$/, '') + '/ws';
 
 function loadStoredNotifications() {
@@ -37,6 +42,37 @@ function loadStoredNotifications() {
   } catch {
     return [];
   }
+}
+
+// Cac trang chung tu/du lieu theo chi nhanh - HO (Tru so chinh) khong co kho/khach hang nen dung o
+// HO thi danh sach trong va KHONG tao duoc chung tu (vd dat don khong co KH/kho de chon).
+const BRANCH_DATA_PREFIXES = ['/sales', '/sales-orders', '/inventory', '/goods-receipts', '/purchase', '/customers', '/route-masters'];
+
+// Nhac ro khi dang dung o HO tren trang du lieu chi nhanh (truoc day chi thay bang trong / form dat
+// don khong co gi de chon, trong nhu bi loi) + nut chon nhanh 1 NPP.
+function HoNotice() {
+  const { isHO, branches, setSelectedBranchId } = useBranch();
+  const { pathname } = useLocation();
+  if (!isHO || !BRANCH_DATA_PREFIXES.some((p) => pathname.startsWith(p))) return null;
+  const npps = branches.filter((b) => !b.isHo && b.active !== false);
+  return (
+    <Alert
+      type="info"
+      showIcon
+      style={{ marginBottom: 16 }}
+      message="Bạn đang ở HO - Trụ sở chính (chỉ hiển thị, không có kho/khách hàng)"
+      description={
+        <Space wrap>
+          <span>Chọn NPP để xem dữ liệu và tạo chứng từ (đặt đơn, nhập/xuất kho...):</span>
+          {npps.map((b) => (
+            <Button key={b.id} size="small" type="primary" ghost onClick={() => setSelectedBranchId(b.id)}>
+              {b.code} - {b.name}
+            </Button>
+          ))}
+        </Space>
+      }
+    />
+  );
 }
 
 // Tach rieng component nay (thay vi de thang trong AppLayout) de goi duoc useBranch() - AppLayout
@@ -52,7 +88,7 @@ function HeaderNotifications() {
   const [notifOpen, setNotifOpen] = useState(false);
 
   const visibleNotifications = notifications.filter(
-    (n) => n.branchId == null || n.branchId === selectedBranchId
+    (n) => !selectedBranchId || n.branchId == null || n.branchId === selectedBranchId
   );
   const unreadCount = visibleNotifications.filter((n) => !n.read).length;
 
@@ -62,7 +98,9 @@ function HeaderNotifications() {
       reconnectDelay: 5000,
       onConnect: () => {
         client.subscribe('/topic/inventory', (msg) => {
-          const { eventType, employeeName, branchId } = JSON.parse(msg.body);
+          const { eventType, employeeName, branchId, tenant } = JSON.parse(msg.body);
+          if (tenant && tenant !== getTenantCode()) return;
+          if (NOTIF_SILENT_EVENTS.includes(eventType)) return;
           setNotifications((prev) => {
             const next = [
               {
@@ -89,7 +127,7 @@ function HeaderNotifications() {
     if (open) {
       setNotifications((prev) => {
         const next = prev.map((n) =>
-          n.branchId == null || n.branchId === selectedBranchId ? { ...n, read: true } : n
+          !selectedBranchId || n.branchId == null || n.branchId === selectedBranchId ? { ...n, read: true } : n
         );
         localStorage.setItem(NOTIF_STORAGE_KEY, JSON.stringify(next));
         return next;
@@ -147,6 +185,10 @@ const { Sider, Header, Content } = Layout;
 // route co the anh xa toi NHIEU ma quyen (vd "/units" gom 2 tab Don vi tinh + Nhom quy doi, "/inventory/transfer-confirmation"
 // gom ca Dieu chuyen kho lan Ung hang) - chi can co 1 trong so do la du de hien muc menu.
 const ROUTE_PERMISSION_MAP = {
+  // Bao cao: hien menu neu co it nhat 1 the bao cao duoc phan quyen (xem PermissionCatalog nhom REPORT).
+  '/reports/sales': ['dashboard', 'dashboard_npp', 'dashboard_giam_sat', 'chi_tiet_bh', 'ds_theo_kh', 'chi_tiet_don',
+    'theo_doi_sl', 'sl_theo_npp', 'sl_theo_nv', 'sl_theo_kh'].map((a) => `report_sales:${a}`),
+  '/reports/inventory': ['dashboard_tonkho', 'ton_kho_hien_tai', 'bien_dong_kho', 'nhap_kho'].map((a) => `report_kho:${a}`),
   '/products': ['product:view'],
   '/product-categories': ['product_category:view'],
   '/product-groups': ['product_group:view'],
@@ -320,23 +362,31 @@ function buildMenuItems(role) {
     },
   ];
 
-  items.push({
-    key: 'ai-thong-minh', icon: <RobotOutlined />, label: 'AI thông minh',
-    children: [
-      { key: '/ai/stock-risk', icon: <WarningOutlined />, label: <Link to="/ai/stock-risk">Cảnh báo tồn kho</Link> },
-      { key: '/ai/anomalies', icon: <AlertOutlined />, label: <Link to="/ai/anomalies">Phát hiện bất thường</Link> },
-    ],
-  });
+  // AI cap cho ca adminHO va adminNPP - service AI tu loc theo JWT, adminNPP chi thay du lieu
+  // NPP minh (xem ai-services/common/auth_scope.py).
+  {
+    items.push({
+      key: 'ai-thong-minh', icon: <RobotOutlined />, label: 'AI thông minh',
+      children: [
+        { key: '/ai/stock-risk', icon: <WarningOutlined />, label: <Link to="/ai/stock-risk">Cảnh báo tồn kho</Link> },
+        { key: '/ai/anomalies', icon: <AlertOutlined />, label: <Link to="/ai/anomalies">Phát hiện bất thường</Link> },
+      ],
+    });
+  }
 
-  items.push({
-    key: 'bao-cao', icon: <BarChartOutlined />, label: 'Báo cáo',
-    children: [
-      { key: '/reports/sales', label: <Link to="/reports/sales">BC bán hàng</Link> },
-      { key: '/reports/inventory', label: <Link to="/reports/inventory">BC kho</Link> },
-      { key: '/reports/purchase', label: <Link to="/reports/purchase">BC mua hàng</Link> },
-      { key: '/reports/catalog', label: <Link to="/reports/catalog">BC danh mục</Link> },
-    ],
-  });
+  // Bao cao: ai cung vao duoc trang, tung the an/hien theo quyen report_* va DU LIEU tu dong loc
+  // theo chi nhanh duoc gan (service Bao cao doc JWT) - adminNPP_xx chi thay so lieu NPP minh.
+  {
+    items.push({
+      key: 'bao-cao', icon: <BarChartOutlined />, label: 'Báo cáo',
+      children: [
+        { key: '/reports/sales', label: <Link to="/reports/sales">BC bán hàng</Link> },
+        { key: '/reports/inventory', label: <Link to="/reports/inventory">BC kho</Link> },
+        { key: '/reports/purchase', label: <Link to="/reports/purchase">BC mua hàng</Link> },
+        { key: '/reports/catalog', label: <Link to="/reports/catalog">BC danh mục</Link> },
+      ],
+    });
+  }
 
   if (role === 'ADMIN') {
     items.push({
@@ -499,6 +549,7 @@ export default function AppLayout() {
     // lap lai dung bug "dong bang truoc login" vua sua o canWrite: neu dat o App.jsx (bao ca
     // trang /login), lan goi GET /branches dau tien se that bai vi chua co token va khong bao
     // gio tu dong thu lai sau khi dang nhap xong.
+    <CompanyProvider>
     <BranchProvider>
       <Layout style={{ minHeight: '100vh' }}>
         <Sider breakpoint="lg" collapsed={collapsed} trigger={null} collapsible>
@@ -538,10 +589,12 @@ export default function AppLayout() {
             </div>
           </Header>
           <Content style={{ margin: 16 }}>
+            <HoNotice />
             <Outlet />
           </Content>
         </Layout>
       </Layout>
     </BranchProvider>
+    </CompanyProvider>
   );
 }

@@ -15,7 +15,7 @@ const { Title, Text } = Typography;
 // tu GET /api/stock roi ghep theo product+warehouse, giong cach tinh "Da dat hang" o trang Bao cao ton kho.
 // canWrite tinh trong component (khong o module scope) - xem ghi chu o pages/branches/index.jsx.
 export default function StockAlertsPage() {
-  const canWrite = hasAnyRole('ADMIN', 'WAREHOUSE_MANAGER');
+  const canWrite = hasAnyRole('ADMIN', 'WAREHOUSE_MANAGER', 'NPP_ADMIN');
   const [alerts, setAlerts] = useState([]);
   const [stockRows, setStockRows] = useState([]);
   const [products, setProducts] = useState([]);

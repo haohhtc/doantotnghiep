@@ -46,18 +46,22 @@ public class AuthService {
         User user = userRepository.findByUsername(request.getUsername())
                 .orElseThrow(() -> ApiException.notFound("Khong tim thay tai khoan"));
 
-        String token = jwtUtil.generateToken(user.getUsername(), user.getRole().getCode());
+        // Cap HO (adminHO gan chi nhanh HO): branchCode = null = khong gioi han (AI Chatbot loc theo
+        // branchCode - neu gui "HO" se chi hoi du lieu chi nhanh HO, von khong co kho/don nao).
+        boolean headOffice = com.erpqlkho.backend.auth.security.BranchAccess.isHeadOffice(user);
+        String token = jwtUtil.generateToken(user.getUsername(), user.getRole().getCode(), headOffice,
+                user.getBranches().stream().map(b -> b.getCode()).toList());
         loginLogService.record(request.getUsername(), true, httpServletRequest);
         activeSessionService.recordSession(user, token, httpServletRequest);
 
-        String branchCode = user.getBranch() != null ? user.getBranch().getCode() : null;
-        String branchName = user.getBranch() != null ? user.getBranch().getName() : null;
+        String branchCode = !headOffice && user.getBranch() != null ? user.getBranch().getCode() : null;
+        String branchName = !headOffice && user.getBranch() != null ? user.getBranch().getName() : null;
         List<LoginResponse.BranchSummary> branches = user.getBranches().stream()
                 .map(b -> new LoginResponse.BranchSummary(b.getId(), b.getCode(), b.getName()))
                 .toList();
         List<String> permissions = resolvePermissions(user);
         return new LoginResponse(token, user.getUsername(), user.getFullName(), user.getRole().getCode(),
-                branchCode, branchName, branches, permissions);
+                branchCode, branchName, branches, permissions, headOffice);
     }
 
     // ADMIN luon duoc toan bo quyen (khong doc cot user.permissions) - khop dung cach tinh

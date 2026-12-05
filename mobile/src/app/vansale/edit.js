@@ -14,6 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useSession } from '../../ctx/SessionContext';
 import { apiClient, errorMessage } from '../../api/client';
+import { todayLocal } from '../../utils/date';
 
 // Sua don Van Sale dang PENDING (API update chi cho sua khi con PENDING).
 export default function EditVanSale() {
@@ -102,7 +103,7 @@ export default function EditVanSale() {
     setError(null);
     try {
       await apiClient.put(`/api/sales-orders/${id}`, {
-        docDate: new Date().toISOString().slice(0, 10),
+        docDate: todayLocal(),
         customerId,
         warehouseId,
         orderType: 'STANDARD',

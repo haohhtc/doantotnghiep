@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import axiosClient from '../api/axiosClient';
-import { getCurrentRole, getCurrentUserBranches } from '../utils/auth';
+import { getCurrentUserBranches, isHeadOffice } from '../utils/auth';
 
 const BranchContext = createContext(null);
 
@@ -14,9 +14,14 @@ const STORAGE_KEY = 'selectedBranchId';
 // khac CHI duoc xem/chon trong dung tap chi nhanh tai khoan minh duoc gan (User.branches, xem
 // Users/index.jsx) - khong con tu do chuyen sang chi nhanh bat ky nhu truoc nua (truoc day day la
 // 1 bo loc UI thuan tuy, khong gan voi quyen han cua tai khoan dang nhap).
+//
+// HO (Tru so chinh, Branch.isHo - moi Cong ty dung 1): chi de HIEN THI va la lua chon MAC DINH
+// khi vao he thong (Login xoa lua chon cu). HO KHONG co kho rieng va KHONG gop du lieu toan Cong ty
+// - muon xem chi nhanh/NPP nao thi chon dung chi nhanh do o BranchSelector. Phan quyen: ADMIN va
+// tai khoan duoc gan vao HO chon duoc MOI chi nhanh; tai khoan khac chi chon trong tap duoc gan.
 export function BranchProvider({ children }) {
   const [branches, setBranches] = useState([]);
-  const [selectedBranchId, setSelectedBranchIdState] = useState(() => {
+  const [activeBranchId, setActiveBranchIdState] = useState(() => {
     const saved = localStorage.getItem(STORAGE_KEY);
     return saved ? Number(saved) : null;
   });
@@ -25,16 +30,20 @@ export function BranchProvider({ children }) {
   function loadBranches() {
     setLoading(true);
     axiosClient
-      .get('/branches')
+      .get('/branches', { skipCache: true })
       .then(({ data }) => {
         const all = data.data || [];
-        const isAdmin = getCurrentRole() === 'ADMIN';
         const assignedIds = getCurrentUserBranches().map((b) => b.id);
-        const list = isAdmin ? all : all.filter((b) => assignedIds.includes(b.id));
+        // Cap HO (ADMIN / duoc gan HO) -> xem/chon duoc moi chi nhanh.
+        const assignedToHO = all.some((b) => b.isHo && assignedIds.includes(b.id));
+        const list = isHeadOffice() || assignedToHO ? all : all.filter((b) => assignedIds.includes(b.id));
+        // HO len dau danh sach
+        list.sort((a, b) => Number(!!b.isHo) - Number(!!a.isHo));
         setBranches(list);
-        setSelectedBranchIdState((prev) => {
+        setActiveBranchIdState((prev) => {
           if (prev && list.some((b) => b.id === prev)) return prev;
-          const fallback = list.find((b) => b.active) || list[0];
+          const fallback = list.find((b) => b.isHo) || list.find((b) => b.active) || list[0];
+          if (fallback) localStorage.setItem(STORAGE_KEY, String(fallback.id));
           return fallback ? fallback.id : null;
         });
       })
@@ -47,16 +56,27 @@ export function BranchProvider({ children }) {
   }, []);
 
   function setSelectedBranchId(id) {
-    setSelectedBranchIdState(id);
+    setActiveBranchIdState(id);
     if (id) localStorage.setItem(STORAGE_KEY, String(id));
     else localStorage.removeItem(STORAGE_KEY);
   }
 
-  const selectedBranch = branches.find((b) => b.id === selectedBranchId) || null;
+  const activeBranch = branches.find((b) => b.id === activeBranchId) || null;
+  const isHO = !!activeBranch?.isHo;
 
   return (
     <BranchContext.Provider
-      value={{ branches, selectedBranch, selectedBranchId, setSelectedBranchId, loading, reloadBranches: loadBranches }}
+      value={{
+        branches,
+        activeBranch,
+        activeBranchId,
+        isHO,
+        selectedBranch: activeBranch,
+        selectedBranchId: activeBranchId,
+        setSelectedBranchId,
+        loading,
+        reloadBranches: loadBranches,
+      }}
     >
       {children}
     </BranchContext.Provider>

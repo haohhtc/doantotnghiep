@@ -27,6 +27,8 @@ public class SecurityConfig {
     private final CorsConfigurationSource corsConfigurationSource;
     private final RestAccessDeniedHandler restAccessDeniedHandler;
     private final RestAuthenticationEntryPoint restAuthenticationEntryPoint;
+    private final com.erpqlkho.backend.user.repository.UserRepository userRepository;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
     @Bean
     public PasswordEncoder passwordEncoder() {
@@ -53,6 +55,13 @@ public class SecurityConfig {
                         // nen chap nhan khong xac thuc, tranh phai tich hop JWT vao STOMP handshake.
                         .requestMatchers("/api/auth/**", "/swagger-ui/**", "/v3/api-docs/**", "/ws/**", "/ws-native/**").permitAll()
 
+                        // Danh sach Cong ty (tenant) - phai doc duoc TRUOC khi dang nhap (man Login can
+                        // cho chon Cong ty de biet kiem tra tai khoan o database nao), chi la ma+ten, khong lo du lieu.
+                        .requestMatchers(HttpMethod.GET, "/api/tenants").permitAll()
+
+                        // Health check cho Service Registry / Docker (chi tra UP/DOWN, khong lo du lieu).
+                        .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/info").permitAll()
+
                         // Danh muc quyen (de ve modal "Phan quyen") - ai dang nhap cung doc duoc,
                         // khong lo ro gi (chi la ten+nhan quyen, khong phai du lieu nguoi dung).
                         .requestMatchers(HttpMethod.GET, "/api/permissions/catalog").authenticated()
@@ -62,7 +71,7 @@ public class SecurityConfig {
                         // khong co system_user:view trong backfill nhung van can doc /api/users de lay
                         // dropdown "Nguoi quan ly kho" - giu rieng 1 dong GET nay, KHONG gop vao PERM
                         // chung, tranh pha vo luong dang dung).
-                        .requestMatchers(HttpMethod.GET, "/api/users/**").hasAnyRole("ADMIN", "WAREHOUSE_MANAGER")
+                        .requestMatchers(HttpMethod.GET, "/api/users/**").hasAnyRole("ADMIN", "WAREHOUSE_MANAGER", "NPP_ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/users").hasAuthority("PERM_system_user:create")
                         .requestMatchers(HttpMethod.PUT, "/api/users/*/permissions").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.PUT, "/api/users/*").hasAuthority("PERM_system_user:edit")
@@ -307,11 +316,14 @@ public class SecurityConfig {
                         // ===================== NGOAI PHAM VI 7 NHOM UU TIEN - GIU NGUYEN NHU CU =====================
                         // Canh bao ton kho (INV-05): khong thuoc 7 nhom uu tien dot nay, giu nguyen Role cu.
                         .requestMatchers(HttpMethod.GET, "/api/stock-alerts/**").authenticated()
-                        .requestMatchers(HttpMethod.POST, "/api/stock-alerts/**").hasAnyRole("ADMIN", "WAREHOUSE_MANAGER")
-                        .requestMatchers(HttpMethod.PUT, "/api/stock-alerts/**").hasAnyRole("ADMIN", "WAREHOUSE_MANAGER")
+                        .requestMatchers(HttpMethod.POST, "/api/stock-alerts/**").hasAnyRole("ADMIN", "WAREHOUSE_MANAGER", "NPP_ADMIN")
+                        .requestMatchers(HttpMethod.PUT, "/api/stock-alerts/**").hasAnyRole("ADMIN", "WAREHOUSE_MANAGER", "NPP_ADMIN")
 
                         .anyRequest().authenticated())
-                .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class);
+                .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class)
+                // Chan du lieu theo chi nhanh/NPP (adminNPP_xx) - chay SAU khi JWT da xac thuc.
+                .addFilterAfter(new com.erpqlkho.backend.auth.security.BranchAccessFilter(userRepository, jdbcTemplate),
+                        UsernamePasswordAuthenticationFilter.class);
 
         return http.build();
     }

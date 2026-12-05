@@ -1,5 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { Client } from '@stomp/stompjs';
+import SockJS from 'sockjs-client';
 import { hasPermission } from '../../../utils/auth';
+import { getTenantCode } from '../../../state/tenantStore';
 import {
   Typography, Input, InputNumber, Button, Table, Tag, Space, Modal, Form, Select, Row, Col, Popconfirm, message, Tooltip,
 } from 'antd';
@@ -8,6 +11,8 @@ import TableToolbar from '../../../components/TableToolbar';
 import axiosClient from '../../../api/axiosClient';
 import { useBranch } from '../../../contexts/BranchContext';
 import { fetchUomOptions, defaultUomId } from '../../../utils/uom';
+
+const WS_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080/api').replace(/\/api\/?$/, '') + '/ws';
 
 const { Title, Text } = Typography;
 
@@ -232,6 +237,7 @@ export default function SalesOrderPage() {
           page: page - 1, size: pageSize, branchId: branchId || undefined, search: search || undefined,
           status: status || undefined, orderType: orderType || undefined,
         },
+        skipCache: opts.skipCache,
       })
       .then(({ data }) => {
         setOrders(data.data.content);
@@ -280,6 +286,37 @@ export default function SalesOrderPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedBranchId, debouncedSearch, filterValues.status, filterValues.orderType]);
 
+  // Realtime: don duoc tao/sua/xac nhan/huy/xoa o noi khac (App NVBH, tab/may khac) -> tu tai lai
+  // trang dang xem (giu nguyen trang/bo loc), bo qua cache GET 2 phut. Gom cac tin den sat nhau
+  // thanh 1 lan tai (vd xac nhan hang loat nhieu don).
+  const loadOrdersRef = useRef(loadOrders);
+  loadOrdersRef.current = loadOrders;
+  const selectedBranchIdRef = useRef(selectedBranchId);
+  selectedBranchIdRef.current = selectedBranchId;
+  useEffect(() => {
+    const REFRESH_EVENTS = ['ORDER_CREATED', 'ORDER_UPDATED', 'ORDER_CONFIRMED', 'ORDER_CANCELLED', 'ORDER_DELETED', 'VAN_SALE'];
+    let timer = null;
+    const client = new Client({
+      webSocketFactory: () => new SockJS(WS_URL),
+      reconnectDelay: 5000,
+      onConnect: () => {
+        client.subscribe('/topic/inventory', (msg) => {
+          const { eventType, branchId, tenant } = JSON.parse(msg.body);
+          if (tenant && tenant !== getTenantCode()) return;
+          if (!REFRESH_EVENTS.includes(eventType)) return;
+          if (branchId != null && selectedBranchIdRef.current != null && Number(branchId) !== selectedBranchIdRef.current) return;
+          clearTimeout(timer);
+          timer = setTimeout(() => loadOrdersRef.current({ skipCache: true }), 300);
+        });
+      },
+    });
+    client.activate();
+    return () => {
+      clearTimeout(timer);
+      client.deactivate();
+    };
+  }, []);
+
   useEffect(() => {
     if (!selectedBranchId) { setBranchProducts([]); return; }
     axiosClient
@@ -289,6 +326,11 @@ export default function SalesOrderPage() {
   }, [selectedBranchId]);
 
   function openCreateModal() {
+    // HO khong co kho/khach hang -> form dat don se khong co gi de chon. Nhac chon NPP truoc.
+    if (selectedBranch?.isHo) {
+      message.warning('Đang ở HO - Trụ sở chính. Hãy chọn NPP/chi nhánh ở thanh trên cùng để đặt đơn.');
+      return;
+    }
     setEditingOrder(null);
     form.resetFields();
     // Van-Sales (STANDARD) bi disable tren web nen mac dinh la Pre-order - xem ORDER_TYPE_OPTIONS.
@@ -316,6 +358,7 @@ export default function SalesOrderPage() {
       warehouseId: record.warehouse?.id,
       orderType: record.orderType || 'STANDARD',
       deliveryDate: record.deliveryDate,
+      remarks: record.remarks,
       // Giu dung Tuyen/NVBH da luu cua don nay, KHONG tu tinh lai theo ngay hom nay.
       routeMasterId: record.routeMaster?.id,
       salesmanId: record.salesman?.id,
@@ -339,7 +382,9 @@ export default function SalesOrderPage() {
     axiosClient
       .post(`/sales-orders/${record.id}/confirm`)
       .then(() => {
-        message.success('Đã xác nhận đơn hàng và tự động tạo Đơn giao hàng - vào "Xác nhận giao hàng" để xuất kho');
+        // Xac nhan chi DUYET don (V49: khong tu tao Don giao hang, chua tru kho) - kho tru khi xac
+        // nhan Don giao hang, xem backend SalesOrderService.confirm().
+        message.success('Đã xác nhận đơn hàng. Vào "Đơn giao hàng" bấm + để tạo đơn giao và xuất kho.');
         loadOrders();
       })
       .catch((err) => message.error(err.response?.data?.message || 'Xác nhận thất bại'));
@@ -472,6 +517,19 @@ export default function SalesOrderPage() {
     return product?.saleTaxGroup ? Number(product.saleTaxGroup.ratePercent) : 0;
   }
 
+  // Cot "Tong tien" o luoi chinh: o.totalAmount tu Backend CHI la tien hang (xem
+  // SalesOrderService.applyDto) - thue chi chinh thuc chot luc Xuat hoa don (dung thiet ke). De
+  // khop voi "Tong cong uoc tinh" nguoi dung da thay luc tao don (tien hang + thue uoc tinh), cong
+  // them thue uoc tinh ngay tai day tu chinh o.details (da EAGER san product.saleTaxGroup) - khong
+  // doi gia tri luu that o Backend.
+  function orderTotalWithTax(o) {
+    return (o.details || []).reduce((sum, d) => {
+      const base = Number(d.quantity || 0) * Number(d.unitPrice || 0);
+      const rate = d.product?.saleTaxGroup ? Number(d.product.saleTaxGroup.ratePercent) : 0;
+      return sum + base + (base * rate) / 100;
+    }, 0);
+  }
+
   // Don khong con PENDING (da duyet/da huy): Edit van mo duoc de XEM chi tiet, nhung khoa toan bo
   // form + an nut Luu/Them dong/Xoa dong - chi con "Dong" de thoat, tranh nham tuong sua duoc don
   // da chot (backend cung chan o SalesOrderService.requirePending() neu co goi PUT).
@@ -502,11 +560,10 @@ export default function SalesOrderPage() {
     },
     {
       title: 'Tổng tiền',
-      dataIndex: 'totalAmount',
       key: 'totalAmount',
       width: 140,
       align: 'right',
-      render: (v) => Number(v)?.toLocaleString('vi-VN') + ' đ',
+      render: (_, o) => orderTotalWithTax(o).toLocaleString('vi-VN') + ' đ',
     },
     { title: 'Trạng thái', dataIndex: 'status', key: 'status', width: 110, render: (status) => statusTag(status) },
     {
@@ -729,6 +786,11 @@ export default function SalesOrderPage() {
             <Col span={8}>
               <Form.Item label="NV bán hàng" name="salesmanId" extra="Tự động theo tuyến + ngày đặt hàng">
                 <Select options={salesmanOptions} placeholder="Tuyến chưa có NVBH tại ngày này" disabled />
+              </Form.Item>
+            </Col>
+            <Col span={24}>
+              <Form.Item label="Ghi chú đơn hàng" name="remarks">
+                <Input.TextArea rows={2} maxLength={500} showCount placeholder="Ghi chú thêm cho đơn hàng (nếu có)..." />
               </Form.Item>
             </Col>
           </Row>

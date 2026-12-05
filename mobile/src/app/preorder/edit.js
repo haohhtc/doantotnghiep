@@ -14,7 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useSession } from '../../ctx/SessionContext';
 import { apiClient, errorMessage } from '../../api/client';
-import { isValidDateString } from '../../utils/date';
+import { isValidDateString, todayLocal } from '../../utils/date';
 
 // Sua don Pre-order dang PENDING (API update chi cho sua khi con PENDING - xem
 // SalesOrderService.requirePending()). Nap san du lieu cu, gui PUT thay vi POST.
@@ -115,7 +115,7 @@ export default function EditPreorder() {
     setError(null);
     try {
       await apiClient.put(`/api/sales-orders/${id}`, {
-        docDate: new Date().toISOString().slice(0, 10),
+        docDate: todayLocal(),
         deliveryDate,
         customerId,
         warehouseId,

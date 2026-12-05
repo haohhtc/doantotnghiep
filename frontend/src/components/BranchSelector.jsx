@@ -36,7 +36,11 @@ export default function BranchSelector() {
         style={{ cursor: 'pointer', padding: '4px 10px', fontSize: 13 }}
         onClick={() => setOpen(true)}
       >
-        {loading ? 'Đang tải...' : selectedBranch ? `${selectedBranch.code} - ${selectedBranch.name}` : 'Chưa chọn chi nhánh'}
+        {loading
+          ? 'Đang tải...'
+          : selectedBranch
+            ? `${selectedBranch.code} - ${selectedBranch.name}`
+            : 'Chưa chọn chi nhánh'}
       </Tag>
 
       <Modal
@@ -68,8 +72,13 @@ export default function BranchSelector() {
               }}
             >
               <List.Item.Meta
-                title={`${b.code} - ${b.name}`}
-                description={b.company?.name || ''}
+                title={
+                  <span>
+                    {`${b.code} - ${b.name}`}
+                    {b.isHo && <Tag color="gold" style={{ marginLeft: 8 }}>HO</Tag>}
+                  </span>
+                }
+                description={b.isHo ? 'Trụ sở chính' : b.company?.name || ''}
               />
             </List.Item>
           )}

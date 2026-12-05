@@ -6,6 +6,7 @@ import ActiveStatus from '../../components/ActiveStatus';
 import AddressCascadeFields from '../../components/AddressCascadeFields';
 import axiosClient from '../../api/axiosClient';
 import { hasPermission } from '../../utils/auth';
+import { useBranch } from '../../contexts/BranchContext';
 
 const { Title } = Typography;
 
@@ -29,6 +30,7 @@ export default function BranchesPage() {
   const [editingBranch, setEditingBranch] = useState(null);
   const [filterValues, setFilterValues] = useState({});
   const [form] = Form.useForm();
+  const { reloadBranches } = useBranch();
 
   // Chi co dung 1 Cong ty (singleton) - van dung Select de dong nhat UI voi cac form khac.
   const companyOptions = company ? [{ value: company.id, label: company.name }] : [];
@@ -66,7 +68,7 @@ export default function BranchesPage() {
   function openCreateModal() {
     setEditingBranch(null);
     form.resetFields();
-    form.setFieldsValue({ active: true, companyId: company?.id });
+    form.setFieldsValue({ active: true, isHo: false, companyId: company?.id });
     setModalOpen(true);
   }
 
@@ -104,6 +106,7 @@ export default function BranchesPage() {
           message.success(editingBranch ? 'Cập nhật thành công' : 'Tạo chi nhánh thành công');
           setModalOpen(false);
           loadData();
+          reloadBranches(); // header: HO co the vua doi sang chi nhanh khac
         })
         .catch((err) => message.error(err.response?.data?.message || 'Thao tác thất bại'));
     });
@@ -111,6 +114,14 @@ export default function BranchesPage() {
 
   const columns = [
     { title: 'Mã chi nhánh', dataIndex: 'code', key: 'code' },
+    {
+      title: 'Là HO',
+      dataIndex: 'isHo',
+      key: 'isHo',
+      align: 'center',
+      width: 80,
+      render: (isHo) => <Checkbox checked={!!isHo} disabled />,
+    },
     { title: 'Tên chi nhánh', dataIndex: 'name', key: 'name' },
     { title: 'Công ty', key: 'company', render: (_, r) => r.company?.name || '-' },
     { title: 'Địa chỉ', dataIndex: 'address', key: 'address' },
@@ -194,6 +205,13 @@ export default function BranchesPage() {
           <AddressCascadeFields form={form} />
           <Form.Item name="active" valuePropName="checked">
             <Checkbox>Kích hoạt</Checkbox>
+          </Form.Item>
+          <Form.Item
+            name="isHo"
+            valuePropName="checked"
+            extra="Toàn công ty chỉ có 1 HO - chọn chi nhánh này làm HO sẽ tự bỏ HO ở chi nhánh đang giữ trước đó. Chọn HO ở thanh đầu trang = xem dữ liệu toàn công ty."
+          >
+            <Checkbox>Là trụ sở chính (HO)</Checkbox>
           </Form.Item>
         </Form>
       </Modal>

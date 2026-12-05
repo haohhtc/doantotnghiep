@@ -1,7 +1,7 @@
 import axios from 'axios';
 import { Platform } from 'react-native';
 import Constants from 'expo-constants';
-import { getToken } from './tokenStorage';
+import { getToken, getTenant } from './tokenStorage';
 
 const BACKEND_PORT = 8080;
 
@@ -34,11 +34,18 @@ apiClient.interceptors.request.use(async (config) => {
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
+  const tenant = await getTenant();
+  if (tenant) {
+    config.headers['X-Tenant'] = tenant;
+  }
   return config;
 });
 
 // Backend luon tra ve {success, message, data} (xem ApiResponse) - loi cung vay (success=false).
 // Lay thang message tieng Viet co san de hien thi, khong can tu dung message khac.
 export function errorMessage(error) {
-  return error.response?.data?.message || 'Loi khong xac dinh, kiem tra lai ket noi mang';
+  if (error.response?.data?.message) return error.response.data.message;
+  // Khong co response = khong toi duoc backend (sai IP do Expo chon nham card mang ao, khac Wi-Fi...).
+  if (error.request && !error.response) return `Khong ket noi duoc may chu ${BASE_URL}`;
+  return error.message || 'Loi khong xac dinh, kiem tra lai ket noi mang';
 }

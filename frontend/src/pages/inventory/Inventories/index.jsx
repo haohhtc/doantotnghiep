@@ -5,6 +5,7 @@ import SockJS from 'sockjs-client';
 import TableToolbar from '../../../components/TableToolbar';
 import axiosClient from '../../../api/axiosClient';
 import { useBranch } from '../../../contexts/BranchContext';
+import { getTenantCode } from '../../../state/tenantStore';
 
 // Realtime (yeu cau giang vien, xem dalam.md "Realtime"): App Van-Sale co giao dich moi (Ung/Tra
 // hang, hoa don Van Sale) thi backend phat tin hieu qua WebSocket (xem config/WebSocketConfig.java
@@ -37,7 +38,7 @@ export default function InventoriesPage() {
   const [branchProducts, setBranchProducts] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
   const [stockRows, setStockRows] = useState([]);
-  const [pendingOrders, setPendingOrders] = useState([]);
+  const [pendingLines, setPendingLines] = useState([]);
   const [closedVanWarehouseIdByOrderId, setClosedVanWarehouseIdByOrderId] = useState({});
   const [searchText, setSearchText] = useState('');
   const [filterValues, setFilterValues] = useState({});
@@ -55,18 +56,21 @@ export default function InventoriesPage() {
       axiosClient.get(`/branches/${selectedBranchId}/products`, { skipCache: true }),
       axiosClient.get('/warehouses', { params: { branchId: selectedBranchId }, skipCache: true }),
       axiosClient.get('/stock', { skipCache: true }),
-      axiosClient.get('/sales-orders', { skipCache: true }),
+      // Endpoint nhe (5 cot, da loc san PENDING/CONFIRMED) thay cho tai toan bo /sales-orders -
+      // entity SalesOrder co 7 quan he EAGER + 1 EAGER collection, GET toan bo ~6000+ don rat cham
+      // (dung nguyen nhan lam cham man Don hang ban truoc day - xem SalesOrderRepository).
+      axiosClient.get('/sales-orders/pending-committed-lines', { skipCache: true }),
       // 2 endpoint nhe (chi vai cot can thiet) thay cho tai toan bo Don giao hang/Hoa don (4000+
       // dong moi cai) - truoc day lam trang nay cham ro ret du backend da nhanh hon nhieu.
       axiosClient.get('/delivery-orders/closed-van-mapping', { skipCache: true }),
       axiosClient.get('/invoices/active-sales-order-ids', { skipCache: true }),
     ])
-      .then(([productsRes, warehousesRes, stockRes, ordersRes, vanMappingRes, activeInvoiceIdsRes]) => {
+      .then(([productsRes, warehousesRes, stockRes, linesRes, vanMappingRes, activeInvoiceIdsRes]) => {
         setBranchProducts(productsRes.data.data);
         setWarehouses(warehousesRes.data.data);
         setStockRows(stockRes.data.data);
-        // "Da dat hang" = don PENDING + CONFIRMED, chua xuat Hoa don, con "giu cho" o 1 trong 3
-        // truong hop (khop AvailabilityService/sumCommittedBase o backend - sua V39):
+        // "Da dat hang" = don PENDING + CONFIRMED (da loc o backend), chua xuat Hoa don, con "giu
+        // cho" o 1 trong 3 truong hop (khop AvailabilityService/sumCommittedBase o backend - sua V39):
         //  1) Con nam o kho nguon (Main) - chua co Don giao hang CLOSED.
         //  2) Dat thang tu kho Van (van sale truc tiep) - tinh den khi xuat Hoa don.
         //  3) Da co Don giao hang CLOSED -> hang da nam o kho Van do, van phai tinh la "giu cho"
@@ -77,12 +81,7 @@ export default function InventoriesPage() {
         const vanIdByOrderId = {};
         vanMappingRes.data.data.forEach((m) => { vanIdByOrderId[m.salesOrderId] = m.vanWarehouseId; });
         setClosedVanWarehouseIdByOrderId(vanIdByOrderId);
-        setPendingOrders(
-          ordersRes.data.data.filter((o) => {
-            if (o.status !== 'PENDING' && o.status !== 'CONFIRMED') return false;
-            return !invoicedOrderIds.has(o.id);
-          })
-        );
+        setPendingLines(linesRes.data.data.filter((l) => !invoicedOrderIds.has(l.salesOrderId)));
       })
       .catch((err) => message.error(err.response?.data?.message || 'Không tải được dữ liệu tồn kho'))
       .finally(() => setLoading(false));
@@ -100,53 +99,62 @@ export default function InventoriesPage() {
   loadDataRef.current = loadData;
   const selectedBranchIdRef = useRef(selectedBranchId);
   selectedBranchIdRef.current = selectedBranchId;
+  // STOCK_CHANGED (moi nghiep vu doi ton kho - xem StockService) + ORDER_* (doi cot "Da dat hang"):
+  // tai lai im lang, khong hien toast. Gom cac tin den sat nhau (1 giao dich phat nhieu tin) thanh
+  // 1 lan tai.
   useEffect(() => {
+    let timer = null;
     const client = new Client({
       webSocketFactory: () => new SockJS(WS_URL),
       reconnectDelay: 5000,
       onConnect: () => {
         client.subscribe('/topic/inventory', (msg) => {
-          const { eventType, employeeName, branchId } = JSON.parse(msg.body);
-          if (branchId != null && Number(branchId) !== selectedBranchIdRef.current) return;
-          notification.open({
-            message: 'Cập nhật tồn kho',
-            description: `${employeeName || 'NVBH'} ${EVENT_LABEL[eventType] || 'vừa tạo giao dịch mới'}`,
-            placement: 'topRight',
-          });
-          loadDataRef.current();
+          const { eventType, employeeName, branchId, tenant } = JSON.parse(msg.body);
+          if (tenant && tenant !== getTenantCode()) return;
+          if (branchId != null && selectedBranchIdRef.current != null && Number(branchId) !== selectedBranchIdRef.current) return;
+          if (EVENT_LABEL[eventType]) {
+            notification.open({
+              message: 'Cập nhật tồn kho',
+              description: `${employeeName || 'NVBH'} ${EVENT_LABEL[eventType]}`,
+              placement: 'topRight',
+            });
+          }
+          clearTimeout(timer);
+          timer = setTimeout(() => loadDataRef.current(), 300);
         });
       },
     });
     client.activate();
-    return () => client.deactivate();
+    return () => {
+      clearTimeout(timer);
+      client.deactivate();
+    };
   }, []);
 
-  // pendingOrders co the toi ~3.000 don toan he thong (chi loc theo chi nhanh/san pham luc hien
+  // pendingLines co the toi ~3.000 dong toan he thong (chi loc theo chi nhanh/san pham luc hien
   // bang se qua cham neu quet lai tu dau cho TUNG o "Da dat hang") - gop san thanh 1 Map 1 lan moi
-  // khi pendingOrders/closedVanWarehouseIdByOrderId doi (useMemo), tung o chi tra cuu O(1).
+  // khi pendingLines/closedVanWarehouseIdByOrderId doi (useMemo), tung o chi tra cuu O(1).
   const committedMap = useMemo(() => {
     const map = new Map();
-    pendingOrders.forEach((o) => {
-      const vanWarehouseId = closedVanWarehouseIdByOrderId[o.id];
-      o.details.forEach((d) => {
-        const productId = d.product?.id;
-        if (productId == null) return;
-        const qty = Number(d.baseQuantity ?? d.quantity);
-        const stillAtSourceMain = o.warehouse?.warehouseType !== 'VAN' && vanWarehouseId == null;
-        const directVanSale = o.warehouse?.warehouseType === 'VAN';
-        if (stillAtSourceMain || directVanSale) {
-          const key = `${o.warehouse?.id}-${productId}`;
-          map.set(key, (map.get(key) || 0) + qty);
-        }
-        if (vanWarehouseId != null) {
-          const key = `${vanWarehouseId}-${productId}`;
-          map.set(key, (map.get(key) || 0) + qty);
-        }
-      });
+    pendingLines.forEach((l) => {
+      const vanWarehouseId = closedVanWarehouseIdByOrderId[l.salesOrderId];
+      const productId = l.productId;
+      if (productId == null) return;
+      const qty = Number(l.baseQuantity);
+      const stillAtSourceMain = l.warehouseType !== 'VAN' && vanWarehouseId == null;
+      const directVanSale = l.warehouseType === 'VAN';
+      if (stillAtSourceMain || directVanSale) {
+        const key = `${l.warehouseId}-${productId}`;
+        map.set(key, (map.get(key) || 0) + qty);
+      }
+      if (vanWarehouseId != null) {
+        const key = `${vanWarehouseId}-${productId}`;
+        map.set(key, (map.get(key) || 0) + qty);
+      }
     });
     return map;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pendingOrders, closedVanWarehouseIdByOrderId]);
+  }, [pendingLines, closedVanWarehouseIdByOrderId]);
 
   function committedOf(productId, warehouseId) {
     return committedMap.get(`${warehouseId}-${productId}`) || 0;

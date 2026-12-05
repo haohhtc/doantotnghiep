@@ -37,6 +37,7 @@ export function useNotifications() {
 export function NotificationProvider({ children }) {
   const { session } = useSession();
   const employeeId = session?.employee?.id;
+  const tenant = session?.tenant;
   const [notifications, setNotifications] = useState([]);
   const unreadCount = notifications.filter((n) => !n.read).length;
   // Phat lai cho cac man hinh khac (vd advance-return/index.js, [id].js) biet "co 1 phieu Ung/Tra
@@ -84,7 +85,9 @@ export function NotificationProvider({ children }) {
         const ADVANCE_EVENTS = ['ADVANCE_CONFIRMED', 'ADVANCE_REJECTED'];
         const RETURN_EVENTS = ['RETURN_CONFIRMED', 'RETURN_REJECTED'];
         client.subscribe('/topic/inventory', (msg) => {
-          const { eventType, employeeId: targetEmployeeId, docNumber } = JSON.parse(msg.body);
+          const { eventType, employeeId: targetEmployeeId, docNumber, tenant: eventTenant } = JSON.parse(msg.body);
+          // employeeId trung nhau giua cac Cong ty (moi Cong ty 1 database) - bo qua su kien Cong ty khac.
+          if (tenant && eventTenant && eventTenant !== tenant) return;
           if (![...ADVANCE_EVENTS, ...RETURN_EVENTS].includes(eventType)) return;
           if (Number(targetEmployeeId) !== Number(employeeId)) return;
 
@@ -118,7 +121,7 @@ export function NotificationProvider({ children }) {
     });
     client.activate();
     return () => client.deactivate();
-  }, [employeeId]);
+  }, [employeeId, tenant]);
 
   function markAllRead() {
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));

@@ -18,13 +18,17 @@ import asyncio
 import os
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text as sql_text
 
-from db import get_dw_engine
+from db import current_tenant, get_dw_engine, install_tenant_middleware, resolve_branch
 
 app = FastAPI(title="ERPQLKHO AI Stock Risk", version="1.0")
+install_tenant_middleware(app)
+# Microservice: tu dang ky vao Service Registry de API Gateway tim theo ten (common/discovery.py).
+from common.discovery import register_with_eureka  # noqa: E402
+register_with_eureka(app, "ai-stock-risk", 8002)
 
 app.add_middleware(
     CORSMiddleware,
@@ -73,13 +77,19 @@ def _current_stock_by_product(engine, warehouse_id: int | None, branch_code: str
     return [dict(r._mapping) for r in rows]
 
 
-async def _forecast_demand(client: httpx.AsyncClient, product_id: int) -> float:
+async def _forecast_demand(client: httpx.AsyncClient, product_id: int, branch_code: str | None = None,
+                           authorization: str | None = None) -> float:
     """Goi sang AI-01 Forecasting, cong don du bao RISK_HORIZON_DAYS ngay toi. Loi ket noi/service
     down -> tra ve None (khong doan bua) de goi noi tu bien rieng, khong lam sap ca request."""
     try:
+        # Chuyen tiep Cong ty dang xet - thieu header nay Forecasting se du bao tren DWH tenant mac
+        # dinh (Orion) du dang danh gia rui ro cho Acecook.
         resp = await client.post(
             f"{FORECASTING_URL}/forecast",
-            json={"productId": product_id, "horizonDays": RISK_HORIZON_DAYS},
+            # Du bao nhu cau CUA CHINH chi nhanh dang xet (khop voi ton kho cua chi nhanh do) +
+            # chuyen tiep token nguoi dung de Forecasting tu kiem tra quyen.
+            json={"productId": product_id, "horizonDays": RISK_HORIZON_DAYS, "branchCode": branch_code},
+            headers={"X-Tenant": current_tenant.get(), "Authorization": authorization or ""},
             timeout=10.0,
         )
         resp.raise_for_status()
@@ -115,9 +125,21 @@ def health():
 
 
 @app.get("/stock-risk")
-async def stock_risk(warehouseId: int | None = None, branchCode: str | None = None):
+async def stock_risk(request: Request, warehouseId: int | None = None, branchCode: str | None = None):
     engine = get_dw_engine()
-    products = _current_stock_by_product(engine, warehouseId, branchCode)
+    if warehouseId is not None:
+        # Kho cu the: kho phai thuoc chi nhanh tai khoan duoc xem (NPP xem kho NPP khac -> 403).
+        with engine.connect() as conn:
+            row = conn.execute(sql_text("SELECT branch_code FROM dim_warehouse WHERE warehouse_id = :w"),
+                               {"w": warehouseId}).fetchone()
+        if not row:
+            return []
+        forecast_branch = resolve_branch(request, row[0])
+        branch_filter = None
+    else:
+        branch_filter = resolve_branch(request, branchCode)
+        forecast_branch = branch_filter
+    products = _current_stock_by_product(engine, warehouseId, branch_filter)
     if not products:
         return []
 
@@ -126,7 +148,9 @@ async def stock_risk(warehouseId: int | None = None, branchCode: str | None = No
     # du lau de nguoi dung tuong la mat ket noi/timeout. Song song chi con gioi han boi san
     # pham cham nhat, nhanh hon nhieu lan.
     async with httpx.AsyncClient() as client:
-        demands = await asyncio.gather(*(_forecast_demand(client, p["product_id"]) for p in products))
+        auth = request.headers.get("authorization")
+        demands = await asyncio.gather(*(_forecast_demand(client, p["product_id"], forecast_branch, auth)
+                                         for p in products))
 
     forecasting_unreachable = all(d is None for d in demands)
     if forecasting_unreachable:

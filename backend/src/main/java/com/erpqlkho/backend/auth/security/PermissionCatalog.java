@@ -20,6 +20,9 @@ public class PermissionCatalog {
     private static final List<String> CRUD = List.of("view", "create", "edit", "delete");
     private static final List<String> VIEW_EDIT = List.of("view", "edit");
 
+    // Danh muc cap NPP - Quan tri NPP duoc toan quyen (con lai cua nhom Danh muc chi xem).
+    private static final List<String> NPP_MANAGED_CATALOG = List.of("customer", "employee", "route_master");
+
     // Thu tu hien thi trong modal "Phan quyen" da chot theo yeu cau nguoi dung: Danh muc -> Ban
     // hang -> Kho -> Mua hang -> He thong.
     public static final List<GroupDef> GROUPS = List.of(
@@ -73,6 +76,16 @@ public class PermissionCatalog {
             new GroupDef("PURCHASE", "Mua hàng", List.of(
                     new PageDef("purchase_request", "Yêu cầu mua hàng", List.of("view", "create", "edit", "confirm", "convert", "delete")),
                     new PageDef("purchase_return", "Trả hàng NCC", List.of("view", "create", "edit", "confirm", "delete")))),
+
+            // Bao cao (doc tu Data Warehouse): moi "hanh dong" = 1 the bao cao o trang BC (khop perm
+            // cua tung the trong pages/reports/*). Du lieu tu dong loc theo chi nhanh duoc gan (xem
+            // ai-services/reports branch_scope) - adminNPP_xx chi thay so lieu NPP minh.
+            new GroupDef("REPORT", "Báo cáo", List.of(
+                    new PageDef("report_sales", "Báo cáo bán hàng", List.of("dashboard", "dashboard_npp",
+                            "dashboard_giam_sat", "chi_tiet_bh", "ds_theo_kh", "chi_tiet_don", "theo_doi_sl",
+                            "sl_theo_npp", "sl_theo_nv", "sl_theo_kh")),
+                    new PageDef("report_kho", "Báo cáo kho", List.of("dashboard_tonkho", "ton_kho_hien_tai",
+                            "bien_dong_kho", "nhap_kho")))),
 
             new GroupDef("SYSTEM", "Hệ thống", List.of(
                     new PageDef("system_user", "Người dùng", CRUD),
@@ -153,6 +166,19 @@ public class PermissionCatalog {
             codes.addAll(fullActionsOfGroup("INVENTORY"));
             codes.addAll(fullActionsOf("delivery_order"));
             codes.addAll(viewOnlyOfGroup("CATALOG"));
+        } else if ("NPP_ADMIN".equals(roleCode)) {
+            // Quan tri NPP (adminNPP_<ma NPP>): van hanh TOAN BO nghiep vu cua NPP minh (Ban hang/Kho/
+            // Mua hang) + tu quan ly danh muc cap NPP (Khach hang, Nhan vien, Khung tuyen); danh muc
+            // dung chung toan Cong ty (San pham, Bang gia, Chi nhanh, Thue...) chi XEM - do HO quan ly.
+            // KHONG co nhom He thong (Nguoi dung/Phan quyen/Cau hinh) - chi adminHO.
+            codes.addAll(fullActionsOfGroup("SALES"));
+            codes.addAll(fullActionsOfGroup("INVENTORY"));
+            codes.addAll(fullActionsOfGroup("PURCHASE"));
+            codes.addAll(fullActionsOfGroup("REPORT"));
+            codes.addAll(viewOnlyOfGroup("CATALOG"));
+            for (String page : NPP_MANAGED_CATALOG) {
+                fullActionsOf(page).stream().filter(c -> !codes.contains(c)).forEach(codes::add);
+            }
         }
         return String.join(",", codes);
     }

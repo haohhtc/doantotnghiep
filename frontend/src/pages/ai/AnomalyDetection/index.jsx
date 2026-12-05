@@ -4,6 +4,7 @@ import { ReloadOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { fetchAnomalies } from '../../../api/aiClient';
 import { useBranch } from '../../../contexts/BranchContext';
+import { isHeadOffice } from '../../../utils/auth';
 
 const { Title, Text } = Typography;
 const { RangePicker } = DatePicker;
@@ -14,6 +15,13 @@ const TYPE_LABEL = { IN: 'Nhập kho', OUT: 'Xuất kho', ADJUST: 'Điều chỉ
 const TYPE_COLOR = { IN: 'blue', OUT: 'purple', ADJUST: 'orange' };
 const SEVERITY_COLOR = { HIGH: 'red', MEDIUM: 'gold' };
 const SEVERITY_LABEL = { HIGH: 'Bất thường mạnh', MEDIUM: 'Bất thường nhẹ' };
+// Preset nhanh cho RangePicker - khop voi 3 lua chon o AnomalyWidget tren trang chu, van cho phep
+// tu chon khoang ngay bat ky khi can.
+const RANGE_PRESETS = [
+  { label: '7 ngày', value: [dayjs().subtract(7, 'day'), dayjs()] },
+  { label: '30 ngày', value: [dayjs().subtract(30, 'day'), dayjs()] },
+  { label: '3 tháng', value: [dayjs().subtract(90, 'day'), dayjs()] },
+];
 
 export default function AnomalyDetectionPage() {
   const { branches, selectedBranch } = useBranch();
@@ -26,7 +34,8 @@ export default function AnomalyDetectionPage() {
   // trang chu, chi set 1 lan khi danh sach chi nhanh tai xong (khong ghi de neu nguoi dung da
   // tu doi sang "Tất cả chi nhánh" hoac chi nhanh khac).
   useEffect(() => {
-    if (selectedBranch && branchCode === undefined) setBranchCode(selectedBranch.code);
+    // HO khong co kho rieng -> mac dinh "Tat ca chi nhanh" (de trong).
+    if (selectedBranch && branchCode === undefined && !selectedBranch.isHo) setBranchCode(selectedBranch.code);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedBranch]);
 
@@ -44,7 +53,9 @@ export default function AnomalyDetectionPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [branchCode]);
 
-  const branchOptions = branches.map((b) => ({ value: b.code, label: `${b.code} - ${b.name}` }));
+  // Chi cac chi nhanh co kho (bo HO); adminNPP: BranchContext chi tra chi nhanh duoc gan.
+  const branchOptions = branches.filter((b) => !b.isHo).map((b) => ({ value: b.code, label: `${b.code} - ${b.name}` }));
+  const headOffice = isHeadOffice();
 
   const columns = [
     { title: 'Ngày', dataIndex: 'date', key: 'date', sorter: (a, b) => a.date.localeCompare(b.date), defaultSortOrder: 'descend' },
@@ -84,14 +95,14 @@ export default function AnomalyDetectionPage() {
 
       <Space style={{ marginBottom: 16 }}>
         <Select
-          allowClear
-          placeholder="Tất cả chi nhánh"
+          allowClear={headOffice}
+          placeholder={headOffice ? 'Tất cả chi nhánh' : 'Chi nhánh của NPP'}
           options={branchOptions}
           value={branchCode}
           onChange={setBranchCode}
           style={{ width: 220 }}
         />
-        <RangePicker value={range} onChange={setRange} allowClear={false} />
+        <RangePicker value={range} onChange={setRange} allowClear={false} presets={RANGE_PRESETS} />
         <Button type="primary" icon={<ReloadOutlined />} onClick={loadAnomalies}>Kiểm tra</Button>
       </Space>
 

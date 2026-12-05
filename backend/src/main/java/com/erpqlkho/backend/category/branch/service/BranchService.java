@@ -75,9 +75,17 @@ public class BranchService {
         branch.setPriceList(findPriceList(dto.getPriceListId()));
         branch.setDefaultManager(findEmployee(dto.getDefaultManagerId()));
         branch.setDefaultSalesman(findEmployee(dto.getDefaultSalesmanId()));
+        boolean isHo = Boolean.TRUE.equals(dto.getIsHo());
+        if (isHo) {
+            branchRepository.clearHeadOfficeExcept(null);
+        }
+        branch.setIsHo(isHo);
 
         Branch saved = branchRepository.save(branch);
-        createDefaultWarehouses(saved);
+        // HO (tru so chinh) khong giu hang - khong sinh kho mac dinh nhu chi nhanh ban hang.
+        if (!isHo) {
+            createDefaultWarehouses(saved);
+        }
         return saved;
     }
 
@@ -117,6 +125,13 @@ public class BranchService {
         branch.setPriceList(findPriceList(dto.getPriceListId()));
         branch.setDefaultManager(findEmployee(dto.getDefaultManagerId()));
         branch.setDefaultSalesman(findEmployee(dto.getDefaultSalesmanId()));
+        // Chi 1 HO toan Cong ty: tick HO cho chi nhanh nay -> tu bo HO o chi nhanh dang giu truoc do.
+        if (dto.getIsHo() != null) {
+            if (dto.getIsHo()) {
+                branchRepository.clearHeadOfficeExcept(id);
+            }
+            branch.setIsHo(dto.getIsHo());
+        }
 
         return branchRepository.save(branch);
     }

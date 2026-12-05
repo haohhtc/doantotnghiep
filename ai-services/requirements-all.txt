@@ -1,0 +1,12 @@
+# Hop cua requirements.txt trong tung service (+ reports chi can fastapi/uvicorn/pymysql) - dung cho
+# image Docker chung (ai-services/Dockerfile). Chay tay tren may dev van dung requirements.txt rieng.
+fastapi>=0.115
+uvicorn[standard]>=0.30
+SQLAlchemy>=2.0
+pymysql>=1.1
+python-dotenv>=1.0
+pandas>=2.2
+numpy
+scikit-learn>=1.5
+statsmodels>=0.14
+httpx>=0.27

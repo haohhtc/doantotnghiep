@@ -84,7 +84,8 @@ public class SalesRequestService {
     // thuong qua NumberingConfigService, khong dung lai so cua SR.
     @Transactional
     public SalesOrder convert(Long id, Long warehouseId) {
-        SalesRequest request = findById(id);
+        SalesRequest request = salesRequestRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> ApiException.notFound("Khong tim thay yeu cau ban hang id=" + id));
         requireDraft(request);
         Warehouse warehouse = findWarehouse(warehouseId);
 

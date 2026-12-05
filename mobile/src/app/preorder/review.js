@@ -3,10 +3,10 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { View, Text, TextInput, Pressable, StyleSheet, ScrollView, ActivityIndicator } from 'react-native';
 import { useSession } from '../../ctx/SessionContext';
 import { apiClient, errorMessage } from '../../api/client';
-import { isValidDateString } from '../../utils/date';
+import { isValidDateString, todayLocal } from '../../utils/date';
 import { computeLine } from '../../utils/pricing';
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = todayLocal;
 
 // Buoc 2: Xem lai & Xac nhan don truoc khi gui (yeu cau tv2, giong anh tham khao "Xac nhan don
 // hang - Giao sau") - sua lai ngay giao + ghi chu don hang truoc khi "Hoan tat".
@@ -16,7 +16,7 @@ export default function ReviewPreorder() {
   const employee = session?.employee;
 
   const items = JSON.parse(params.items || '[]');
-  const [deliveryDate, setDeliveryDate] = useState(params.deliveryDate || '');
+  const [deliveryDate, setDeliveryDate] = useState(params.deliveryDate || todayLocal());
   const [remarks, setRemarks] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);

@@ -1,0 +1,217 @@
+# Chay TOAN BO he thong bang Docker tren server (Oracle Cloud) - khac docker-compose.yml o thu muc
+# goc (chi MySQL cho dev). Chi mo ra ngoai 1 cong (FRONTEND_PORT, mac dinh 80): Nginx trong
+# container frontend chuyen tiep /api, /ws ve Backend va /api/forecast... ve AI service.
+# MySQL KHONG mo cong ra ngoai Internet.
+#
+#   cd deploy
+#   cp .env.example .env            # roi sua mat khau / JWT_SECRET
+#   docker compose -f docker-compose.prod.yml up -d --build
+#   docker compose -f docker-compose.prod.yml --profile tools run --rm etl     # cap nhat DWH
+# Ten project RIENG - KHONG duoc trung "erpqlkho" (ten project mac dinh cua docker-compose.yml o
+# thu muc goc, lay theo ten thu muc): trung ten thi compose coi 2 file la 1 project, service cung
+# ten (mysql-oltp/mysql-dw) se THAY THE container MySQL dev khi chay thu tren may dev.
+name: erpqlkho-prod
+
+x-ai-env: &ai-env
+  TZ: Asia/Ho_Chi_Minh
+  DW_DB_HOST: mysql-dw
+  DW_DB_PORT: "3306"
+  DW_DB_USER: ${DB_USER:-erp_user}
+  DW_DB_PASSWORD: ${DB_PASSWORD:?Dat DB_PASSWORD trong deploy/.env}
+  JWT_SECRET: ${JWT_SECRET:?Dat JWT_SECRET trong deploy/.env}
+  FORECASTING_SERVICE_URL: http://ai-forecasting:8001
+  # Microservice: tu dang ky vao Service Registry (ai-services/common/discovery.py).
+  EUREKA_SERVER_URL: http://discovery-server:8761/eureka
+
+x-ai-service: &ai-service
+  # Ca 5 service cung build tu 1 Dockerfile (lan 2 tro di lay tu cache, gan nhu tuc thi) - de
+  # compose khong di "pull" image erpqlkho-ai tu Internet truoc khi build xong.
+  build: ../ai-services
+  image: erpqlkho-ai:latest
+  restart: unless-stopped
+  environment: *ai-env
+  # Cho Registry san sang truoc (discovery.py van tu thu lai neu Registry khoi dong lai sau).
+  depends_on:
+    mysql-dw:
+      condition: service_started
+    discovery-server:
+      condition: service_healthy
+
+services:
+  mysql-oltp:
+    image: mysql:8.0
+    restart: unless-stopped
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_0900_ai_ci
+    environment:
+      TZ: Asia/Ho_Chi_Minh
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Dat MYSQL_ROOT_PASSWORD trong deploy/.env}
+      MYSQL_DATABASE: erp_qlkho_oltp
+      MYSQL_USER: ${DB_USER:-erp_user}
+      MYSQL_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - oltp_data:/var/lib/mysql
+      # Chi chay 1 lan khi volume con trong: cap quyen roi nap du lieu xuat tu may dev
+      # (scripts/export-data.sh tao ra deploy/data/*.sql.gz).
+      - ./mysql-init/oltp-grants.sql:/docker-entrypoint-initdb.d/00_grants.sql:ro
+      - ./data/oltp.sql.gz:/docker-entrypoint-initdb.d/10_data.sql.gz:ro
+    healthcheck:
+      # TCP (khong dung socket): luc dang nap dump, MySQL tam chay voi --skip-networking nen ping qua
+      # socket da "healthy" som -> backend ket noi TCP that bai, crash 1 lan roi moi tu khoi dong lai.
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 --protocol=TCP -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  mysql-dw:
+    image: mysql:8.0
+    restart: unless-stopped
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_0900_ai_ci
+    environment:
+      TZ: Asia/Ho_Chi_Minh
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: erp_qlkho_dw
+      MYSQL_USER: ${DB_USER:-erp_user}
+      MYSQL_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - dw_data:/var/lib/mysql
+      - ./mysql-init/dw-grants.sql:/docker-entrypoint-initdb.d/00_grants.sql:ro
+      - ./data/dw.sql.gz:/docker-entrypoint-initdb.d/10_data.sql.gz:ro
+    healthcheck:
+      # TCP (khong dung socket): luc dang nap dump, MySQL tam chay voi --skip-networking nen ping qua
+      # socket da "healthy" som -> backend ket noi TCP that bai, crash 1 lan roi moi tu khoi dong lai.
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 --protocol=TCP -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  backend:
+    build: ../backend
+    image: erpqlkho-backend:latest
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Ho_Chi_Minh
+      SPRING_PROFILES_ACTIVE: dev
+      OLTP_DB_HOST: mysql-oltp
+      OLTP_DB_PORT: "3306"
+      OLTP_DB_USER: ${DB_USER:-erp_user}
+      OLTP_DB_PASSWORD: ${DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+      # Web di qua cung domain voi Nginx; App mobile khong gui Origin. Cho phep moi origin
+      # http/https la an toan o day vi xac thuc bang header Bearer token (khong dung cookie).
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://*,https://*}
+      SERVER_FORWARD_HEADERS_STRATEGY: framework
+      # Profile dev bat log SQL/DEBUG - tat bot tren server cho nhe.
+      SPRING_JPA_SHOW_SQL: "false"
+      LOGGING_LEVEL_COM_ERPQLKHO_BACKEND: INFO
+      LOGGING_LEVEL_ORG_HIBERNATE_SQL: WARN
+      JAVA_TOOL_OPTIONS: -Xms256m
+      EUREKA_SERVER_URL: http://discovery-server:8761/eureka
+    depends_on:
+      mysql-oltp:
+        condition: service_healthy
+      discovery-server:
+        condition: service_healthy
+
+  # ---- Microservice: Service Registry + API Gateway ----
+  # Moi service tu dang ky vao discovery-server (Eureka); api-gateway la cong vao DUY NHAT cua /api,
+  # /ws (Nginx chi chuyen tiep sang day), dinh tuyen theo TEN service, kiem JWT o bien, ngat mach
+  # khi AI service loi. Dashboard Registry: mo tam cong 8761 hoac `docker compose exec`.
+  discovery-server:
+    build: ../discovery-server
+    image: erpqlkho-discovery:latest
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Ho_Chi_Minh
+      JAVA_TOOL_OPTIONS: -Xms64m -Xmx256m
+    healthcheck:
+      # Kiem tra cong TCP bang bash (image JRE khong chac co curl).
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/8761' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  api-gateway:
+    build: ../api-gateway
+    image: erpqlkho-gateway:latest
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Ho_Chi_Minh
+      JWT_SECRET: ${JWT_SECRET}
+      EUREKA_SERVER_URL: http://discovery-server:8761/eureka
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://*,https://*}
+      JAVA_TOOL_OPTIONS: -Xms64m -Xmx384m
+    depends_on:
+      discovery-server:
+        condition: service_healthy
+
+  ai-forecasting:
+    <<: *ai-service
+    working_dir: /srv/ai-services/forecasting
+    command: uvicorn main:app --host 0.0.0.0 --port 8001
+
+  ai-stock-risk:
+    <<: *ai-service
+    working_dir: /srv/ai-services/stock-risk
+    command: uvicorn main:app --host 0.0.0.0 --port 8002
+    depends_on:
+      mysql-dw:
+        condition: service_started
+      discovery-server:
+        condition: service_healthy
+      ai-forecasting:
+        condition: service_started
+
+  ai-anomaly:
+    <<: *ai-service
+    working_dir: /srv/ai-services/anomaly-detection
+    command: uvicorn main:app --host 0.0.0.0 --port 8003
+
+  ai-chatbot:
+    <<: *ai-service
+    working_dir: /srv/ai-services/chatbot
+    command: uvicorn main:app --host 0.0.0.0 --port 8004
+
+  ai-reports:
+    <<: *ai-service
+    working_dir: /srv/ai-services/reports
+    command: uvicorn main:app --host 0.0.0.0 --port 8005
+
+  frontend:
+    build: ../frontend
+    image: erpqlkho-frontend:latest
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_PORT:-80}:80"
+    depends_on:
+      - api-gateway
+      - backend
+      - ai-forecasting
+      - ai-stock-risk
+      - ai-anomaly
+      - ai-chatbot
+      - ai-reports
+
+  # Cong cu chay tay (profile "tools" - khong tu khoi dong cung he thong).
+  etl:
+    build: ../etl
+    image: erpqlkho-etl:latest
+    profiles: ["tools"]
+    environment:
+      TZ: Asia/Ho_Chi_Minh
+      OLTP_DB_HOST: mysql-oltp
+      OLTP_DB_PORT: "3306"
+      OLTP_DB_USER: ${DB_USER:-erp_user}
+      OLTP_DB_PASSWORD: ${DB_PASSWORD}
+      DW_DB_HOST: mysql-dw
+      DW_DB_PORT: "3306"
+      DW_DB_USER: ${DB_USER:-erp_user}
+      DW_DB_PASSWORD: ${DB_PASSWORD}
+    depends_on:
+      mysql-oltp:
+        condition: service_healthy
+      mysql-dw:
+        condition: service_healthy
+
+volumes:
+  oltp_data:
+  dw_data:

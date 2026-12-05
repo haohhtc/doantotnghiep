@@ -5,6 +5,8 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 
+import java.util.List;
+
 public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
 
     // Dung cho luoi "Quan ly ban hang" (phan trang server-side) - loc theo chi nhanh (qua kho xuat)
@@ -59,4 +61,24 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
                                           @org.springframework.data.repository.query.Param("excludeOrderId") Long excludeOrderId);
 
     boolean existsByDocNumber(String docNumber);
+
+    // Du lieu toi thieu de trang Ton kho tu tinh cot "Da dat hang" (frontend Inventories/index.jsx) -
+    // thay the viec tai TOAN BO SalesOrder (entity co 7 quan he EAGER @ManyToOne + 1 EAGER @OneToMany
+    // "details" - moi quan he la 1 JOIN, ~6000+ don lam GET /sales-orders rat cham, dung het nguyen
+    // nhan lam cham man Don hang ban truoc day). Chi lay dung 5 cot can cho logic cong don o Frontend,
+    // da loc san status = PENDING/CONFIRMED (khong can Frontend tu loc nua).
+    interface PendingCommittedLine {
+        Long getSalesOrderId();
+        Long getWarehouseId();
+        String getWarehouseType();
+        Long getProductId();
+        java.math.BigDecimal getBaseQuantity();
+    }
+
+    @org.springframework.data.jpa.repository.Query(
+            "select o.id as salesOrderId, o.warehouse.id as warehouseId, o.warehouse.warehouseType as warehouseType, "
+                    + "d.product.id as productId, d.baseQuantity as baseQuantity "
+                    + "from SalesOrderDetail d join d.salesOrder o "
+                    + "where o.status in ('PENDING', 'CONFIRMED')")
+    List<PendingCommittedLine> findPendingCommittedLines();
 }

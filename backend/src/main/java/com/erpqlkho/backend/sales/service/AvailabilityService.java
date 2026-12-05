@@ -56,16 +56,25 @@ public class AvailabilityService {
                 available = actual.subtract(committed);
             }
             if (entry.getValue().compareTo(available) > 0) {
+                Product product = products.get(entry.getKey());
+                String unit = baseUomName(product);
                 String message = checkEmployeeStock
                         ? "Số lượng đặt vượt quá số lượng NVBH " + salesman.getFullName() + " đang cầm! (Sản phẩm "
-                                + products.get(entry.getKey()).getCode() + ": cần " + plain(entry.getValue())
-                                + ", NVBH đang cầm " + plain(available) + ")"
+                                + product.getCode() + ": cần " + plain(entry.getValue()) + unit
+                                + ", NVBH đang cầm " + plain(available) + unit + ")"
                         : "Số lượng đặt vượt quá số lượng Sẵn sàng bán hiện có trong kho! (Sản phẩm "
-                                + products.get(entry.getKey()).getCode() + ": cần " + plain(entry.getValue())
-                                + ", sẵn sàng bán " + plain(available) + ")";
+                                + product.getCode() + ": cần " + plain(entry.getValue()) + unit
+                                + ", sẵn sàng bán " + plain(available) + unit + ")";
                 throw ApiException.conflict(message);
             }
         }
+    }
+
+    // So luong trong thong bao la DV goc (vd Goi) trong khi nguoi dung dat theo DV ban (vd Hop) -
+    // kem ten DV goc de khong hieu nham "dat 1 ma bao can 6".
+    private String baseUomName(Product product) {
+        if (product.getUomGroup() == null || product.getUomGroup().getBaseUom() == null) return "";
+        return " " + product.getUomGroup().getBaseUom().getName();
     }
 
     private String plain(BigDecimal v) {

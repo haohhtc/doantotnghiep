@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Card, List, Tag, Spin, Alert, Typography, Space, Statistic, Row, Col } from 'antd';
 import { WarningOutlined } from '@ant-design/icons';
 import { Link } from 'react-router-dom';
-import { fetchStockRisk } from '../api/aiClient';
+import { fetchStockRisk, aiBranchCode } from '../api/aiClient';
 import { useBranch } from '../contexts/BranchContext';
 
 const { Text } = Typography;
@@ -23,7 +23,7 @@ export default function StockRiskWidget() {
 
   useEffect(() => {
     setLoading(true);
-    fetchStockRisk(undefined, selectedBranch?.code)
+    fetchStockRisk(undefined, aiBranchCode(selectedBranch))
       .then((data) => {
         setServiceDown(false);
         setRows(data);
@@ -46,7 +46,7 @@ export default function StockRiskWidget() {
       extra={<Link to="/ai/stock-risk">Xem tất cả</Link>}
     >
       <Text type="secondary" style={{ display: 'block', marginBottom: 12, fontSize: 12 }}>
-        Kho chính - {selectedBranch ? `${selectedBranch.code} ${selectedBranch.name}` : 'tất cả chi nhánh'}
+        Kho chính - {aiBranchCode(selectedBranch) ? `${selectedBranch.code} ${selectedBranch.name}` : 'tất cả chi nhánh'}
       </Text>
       {serviceDown && (
         <Alert type="warning" showIcon message="Không kết nối được dịch vụ Stock Risk (cổng 8002)." style={{ marginBottom: 12 }} />

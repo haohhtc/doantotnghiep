@@ -28,6 +28,7 @@ public class StockService {
     private final StockRepository stockRepository;
     private final StockTransactionRepository stockTransactionRepository;
     private final StockAlertService stockAlertService;
+    private final InventoryEventPublisher inventoryEventPublisher;
 
     public List<Stock> findAll() {
         return stockRepository.findAll();
@@ -49,6 +50,7 @@ public class StockService {
 
         saveTransaction(product, warehouse, "IN", quantity, referenceType, referenceId);
         stockAlertService.refreshStatus(product, warehouse, stock.getQuantity());
+        notifyStockChanged(warehouse);
     }
 
     // SALE-05: giam ton kho khi xac nhan don ban - chan neu khong du ton kho.
@@ -70,6 +72,7 @@ public class StockService {
 
         saveTransaction(product, warehouse, "OUT", quantity, referenceType, referenceId);
         stockAlertService.refreshStatus(product, warehouse, stock.getQuantity());
+        notifyStockChanged(warehouse);
     }
 
     // Kiem tra truoc khi xac nhan don ban (khong ghi gi ca) de bao loi ro rang truoc khi tru bat ky dong nao.
@@ -96,6 +99,7 @@ public class StockService {
             saveTransaction(product, warehouse, "ADJUST", difference, referenceType, referenceId);
         }
         stockAlertService.refreshStatus(product, warehouse, stock.getQuantity());
+        notifyStockChanged(warehouse);
     }
 
     private Stock findOrCreateStock(Product product, Warehouse warehouse) {
@@ -120,5 +124,12 @@ public class StockService {
         tx.setReferenceId(referenceId);
         tx.setCreatedAt(LocalDateTime.now());
         stockTransactionRepository.save(tx);
+    }
+
+    // Moi nghiep vu doi ton kho deu di qua day - bao realtime 1 cho la du, khong can sua tung nghiep vu.
+    private void notifyStockChanged(Warehouse warehouse) {
+        if (warehouse.getBranch() != null) {
+            inventoryEventPublisher.stockChanged(warehouse.getBranch().getId());
+        }
     }
 }

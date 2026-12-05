@@ -139,30 +139,42 @@ export default function Home() {
       ) : error ? (
         <Text style={styles.error}>{error}</Text>
       ) : (
+        // The theo tung san pham (truoc la bang 5 cot - man hep chi con ~60px cho ten SP, khong doc
+        // duoc ten): ten day du + ma + DV goc o tren, 4 so lieu thanh 1 dai rieng ben duoi.
         <FlatList
           data={stocks}
           keyExtractor={(item) => String(item.product.id)}
+          contentContainerStyle={{ paddingBottom: 16 }}
           ListEmptyComponent={<Text style={styles.empty}>Chưa ứng hàng nào.</Text>}
-          ListHeaderComponent={
-            stocks.length > 0 ? (
-              <View style={styles.headerRow}>
-                <Text style={[styles.headerCell, { flex: 1 }]}>Sản phẩm</Text>
-                <Text style={styles.headerCell}>Đầu ngày</Text>
-                <Text style={styles.headerCell}>Đã nhận</Text>
-                <Text style={styles.headerCell}>Đã xuất</Text>
-                <Text style={styles.headerCell}>Còn lại</Text>
+          renderItem={({ item }) => {
+            const baseUom = item.product?.uomGroup?.baseUom?.name;
+            return (
+              <View style={styles.card}>
+                <Text style={styles.cardName} numberOfLines={2}>{item.product?.name}</Text>
+                <Text style={styles.cardCode}>
+                  {item.product?.code}{baseUom ? `  ·  Đơn vị: ${baseUom}` : ''}
+                </Text>
+                <View style={styles.stats}>
+                  <View style={styles.stat}>
+                    <Text style={styles.statLabel}>Đầu ngày</Text>
+                    <Text style={styles.statValue}>{fmt(item.dauNgay)}</Text>
+                  </View>
+                  <View style={styles.stat}>
+                    <Text style={styles.statLabel}>Đã nhận</Text>
+                    <Text style={[styles.statValue, styles.statIn]}>+{fmt(item.daNhan)}</Text>
+                  </View>
+                  <View style={styles.stat}>
+                    <Text style={styles.statLabel}>Đã xuất</Text>
+                    <Text style={[styles.statValue, styles.statOut]}>−{fmt(item.daXuat)}</Text>
+                  </View>
+                  <View style={[styles.stat, styles.statRemain]}>
+                    <Text style={[styles.statLabel, styles.statRemainLabel]}>Còn lại</Text>
+                    <Text style={[styles.statValue, styles.statRemainValue]}>{fmt(item.conLai)}</Text>
+                  </View>
+                </View>
               </View>
-            ) : null
-          }
-          renderItem={({ item }) => (
-            <View style={styles.row}>
-              <Text style={[styles.rowName, { flex: 1 }]} numberOfLines={2}>{item.product?.name}</Text>
-              <Text style={styles.cell}>{fmt(item.dauNgay)}</Text>
-              <Text style={styles.cell}>{fmt(item.daNhan)}</Text>
-              <Text style={styles.cell}>{fmt(item.daXuat)}</Text>
-              <Text style={[styles.cell, styles.cellBold]}>{fmt(item.conLai)}</Text>
-            </View>
-          )}
+            );
+          }}
         />
       )}
     </SafeAreaView>
@@ -207,18 +219,22 @@ const styles = StyleSheet.create({
   notifBody: { fontSize: 13, color: '#444', marginTop: 2 },
   notifTime: { fontSize: 11, color: '#999', marginTop: 4 },
   sectionTitle: { fontSize: 15, fontWeight: '600', marginBottom: 8 },
-  headerRow: { flexDirection: 'row', paddingVertical: 6, borderBottomWidth: 2, borderBottomColor: '#1677ff' },
-  headerCell: { width: 62, fontSize: 11, fontWeight: '700', color: '#444', textAlign: 'center' },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: '#eee',
+  card: {
+    borderWidth: 1, borderColor: '#eef0f3', borderRadius: 12, padding: 12, marginBottom: 10,
+    backgroundColor: '#fff',
+    shadowColor: '#000', shadowOpacity: 0.04, shadowRadius: 6, shadowOffset: { width: 0, height: 1 }, elevation: 1,
   },
-  rowName: { fontSize: 13, marginRight: 4 },
-  cell: { width: 62, fontSize: 12, textAlign: 'center', color: '#666' },
-  cellBold: { fontWeight: '700', color: '#1677ff' },
+  cardName: { fontSize: 14, fontWeight: '600', color: '#111', lineHeight: 19 },
+  cardCode: { fontSize: 12, color: '#8c8c8c', marginTop: 2 },
+  stats: { flexDirection: 'row', marginTop: 10, gap: 6 },
+  stat: { flex: 1, backgroundColor: '#fafafa', borderRadius: 8, paddingVertical: 6, alignItems: 'center' },
+  statLabel: { fontSize: 11, color: '#8c8c8c' },
+  statValue: { fontSize: 15, fontWeight: '600', color: '#262626', marginTop: 2 },
+  statIn: { color: '#389e0d' },
+  statOut: { color: '#d4380d' },
+  statRemain: { backgroundColor: '#e6f4ff' },
+  statRemainLabel: { color: '#1677ff' },
+  statRemainValue: { color: '#1677ff', fontWeight: '700' },
   empty: { color: '#999', marginTop: 16 },
   error: { color: '#d4380d', marginTop: 16 },
 });

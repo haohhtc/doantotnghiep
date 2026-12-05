@@ -5,8 +5,9 @@ import {
   ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip,
 } from 'recharts';
 import axiosClient from '../../../api/axiosClient';
-import { fetchStockRisk, fetchForecast } from '../../../api/aiClient';
+import { fetchStockRisk, fetchForecast, aiBranchCode } from '../../../api/aiClient';
 import { useBranch } from '../../../contexts/BranchContext';
+import { isHeadOffice } from '../../../utils/auth';
 
 const { Title, Text } = Typography;
 
@@ -26,7 +27,11 @@ const HORIZON_OPTIONS = [
 ];
 
 export default function StockRiskPage() {
-  const { selectedBranch, loading: branchLoading } = useBranch();
+  const { selectedBranch, branches, loading: branchLoading } = useBranch();
+  // Cap HO xem moi kho; adminNPP chi thay kho cua cac chi nhanh duoc gan (BranchContext da loc
+  // san danh sach chi nhanh theo quyen). Service AI cung tu chan o phia server.
+  const headOffice = isHeadOffice();
+  const allowedCodes = new Set((branches || []).map((b) => b.code));
   const [rows, setRows] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
   const [warehouseId, setWarehouseId] = useState(undefined);
@@ -74,7 +79,10 @@ export default function StockRiskPage() {
     setForecastProduct(record);
     setForecastOpen(true);
     setForecastLoading(true);
-    fetchForecast(record.productId, horizon)
+    // Du bao nhu cau theo chi nhanh cua kho dang xem (khop voi ton kho dang so sanh).
+    const wh = warehouses.find((w) => w.id === warehouseId);
+    const branchCode = wh?.branch?.code || (headOffice ? undefined : aiBranchCode(selectedBranch));
+    fetchForecast(record.productId, horizon, branchCode)
       .then((data) => setForecastData(data.predictions.map((p) => ({ date: p.date.slice(5), quantity: p.quantity }))))
       .catch(() => message.error('Không tải được dự báo - kiểm tra service Forecasting (port 8001) đã chạy chưa'))
       .finally(() => setForecastLoading(false));
@@ -85,9 +93,10 @@ export default function StockRiskPage() {
     if (forecastProduct) openForecast(forecastProduct, value);
   }
 
+  const visibleWarehouses = headOffice ? warehouses : warehouses.filter((w) => allowedCodes.has(w.branch?.code));
   const warehouseOptions = [
-    { value: ALL_SYSTEM, label: 'Tất cả kho (toàn hệ thống)' },
-    ...warehouses.map((w) => ({ value: w.id, label: `${w.code} - ${w.name}` })),
+    { value: ALL_SYSTEM, label: headOffice ? 'Tất cả kho (toàn hệ thống)' : 'Tất cả kho của NPP' },
+    ...visibleWarehouses.map((w) => ({ value: w.id, label: `${w.code} - ${w.name}` })),
   ];
 
   const columns = [

@@ -1,27 +1,66 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Form, Input, Button, Switch, Typography, message } from 'antd';
 import { LoginOutlined } from '@ant-design/icons';
 import axiosClient from '../../api/axiosClient';
+import { getTenantCode, setTenantCode } from '../../state/tenantStore';
 
 const { Title, Text, Link } = Typography;
 
 // Goi that POST /api/auth/login (backend/.../auth/controller/AuthController.java).
 // Luu JWT that vao localStorage - axiosClient tu gan vao header cho moi request sau do.
+// Nhap tay Ma cong ty (vd ORN/ACE/BEL) - khong co danh sach chon, Header trong he thong cung khong
+// hien Cong ty (chi co Chi nhanh). Moi Cong ty la 1 database rieng (co bang user rieng), header X-Tenant
+// cua chinh request dang nhap quyet dinh Backend kiem tra tai khoan trong database nao.
 export default function LoginPage() {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
+  const [tenants, setTenants] = useState([]);
+  const [form] = Form.useForm();
+
+  useEffect(() => {
+    // Vao man Login = da dang xuat: bo token/user cu (vd token cap luc ma cong ty con la "ORI") de
+    // khong bi gan nham vao request dang nhap moi.
+    localStorage.removeItem('token');
+    localStorage.removeItem('user');
+    axiosClient
+      .get('/tenants', { skipCache: true })
+      .then(({ data }) => {
+        const list = data.data || [];
+        setTenants(list);
+        // Dien lai cong ty dung lan truoc CHI KHI ma do con ton tai (ma cu nhu "ORI" da doi thanh
+        // "ORN" -> xoa di, bat chon lai, tranh dang nhap vao 1 cong ty khong con).
+        const saved = getTenantCode();
+        if (saved && list.some((t) => t.code === saved)) {
+          form.setFieldsValue({ tenantCode: saved });
+        } else {
+          setTenantCode(null);
+          form.setFieldsValue({ tenantCode: undefined });
+        }
+      })
+      .catch(() => setTenants([]));
+  }, [form]);
 
   function handleFinish(values) {
+    const code = values.tenantCode.trim().toUpperCase();
+    if (tenants.length && !tenants.some((t) => t.code === code)) {
+      form.setFields([{ name: 'tenantCode', errors: ['Mã công ty không tồn tại'] }]);
+      return;
+    }
+    setTenantCode(code);
     setLoading(true);
     axiosClient
       .post('/auth/login', { username: values.username, password: values.password })
       .then(({ data }) => {
-        const { token, username, fullName, role, branchCode, branchName, branches, permissions } = data.data;
+        const { token, username, fullName, role, branchCode, branchName, branches, permissions, headOffice } =
+          data.data;
         localStorage.setItem('token', token);
+        // Moi lan dang nhap mac dinh chon HO (Tru so chinh) - BranchContext tu chon HO khi khong con
+        // lua chon cu (xem contexts/BranchContext.jsx).
+        localStorage.removeItem('selectedBranchId');
         localStorage.setItem(
           'user',
-          JSON.stringify({ username, fullName, role, branchCode, branchName, branches, permissions })
+          JSON.stringify({ username, fullName, role, branchCode, branchName, branches, permissions, headOffice })
         );
         message.success('Đăng nhập thành công');
         navigate('/');
@@ -83,7 +122,15 @@ export default function LoginPage() {
           <Link>Đăng ký</Link>
         </div>
 
-        <Form layout="vertical" onFinish={handleFinish} requiredMark={false}>
+        <Form form={form} layout="vertical" onFinish={handleFinish} requiredMark={false}>
+          <Form.Item
+            name="tenantCode"
+            rules={[{ required: true, whitespace: true, message: 'Vui lòng nhập mã công ty' }]}
+            normalize={(v) => (v || '').toUpperCase()}
+          >
+            <Input size="large" variant="filled" placeholder="Mã công ty" autoComplete="organization" />
+          </Form.Item>
+
           <Form.Item name="username" rules={[{ required: true, message: 'Vui lòng nhập tên đăng nhập' }]}>
             <Input size="large" variant="filled" placeholder="Tên đăng nhập hoặc email" />
           </Form.Item>

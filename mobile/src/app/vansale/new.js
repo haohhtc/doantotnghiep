@@ -14,9 +14,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useSession } from '../../ctx/SessionContext';
 import { apiClient, errorMessage } from '../../api/client';
+import { todayLocal } from '../../utils/date';
 import { computeLine, taxRateOf } from '../../utils/pricing';
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = todayLocal;
 
 // Buoc 1 "them san pham vao gio" (giong preorder/new.js) - stepper +/- thay vi go tay, gia tu dong
 // tra ve theo bang gia. Buoc 2 (xem lai + xac nhan) o man hinh review.js.
@@ -30,6 +31,8 @@ export default function NewVanSale() {
   const [customers, setCustomers] = useState([]);
   const [products, setProducts] = useState([]);
   const [vanWarehouseId, setVanWarehouseId] = useState(null);
+  const [uomFactors, setUomFactors] = useState({}); // { 'groupId-uomId': factor }
+  const [nvStock, setNvStock] = useState({}); // { [productId]: so luong theo DV goc }
 
   const [customerId, setCustomerId] = useState(presetCustomerId ? Number(presetCustomerId) : null);
   const [quantities, setQuantities] = useState({});
@@ -45,13 +48,33 @@ export default function NewVanSale() {
         return;
       }
       try {
-        const [customersRes, productsRes, warehousesRes] = await Promise.all([
+        const [customersRes, productsRes, warehousesRes, empStockRes] = await Promise.all([
           apiClient.get('/api/customers'),
           apiClient.get(`/api/branches/${branchId}/products`),
           apiClient.get('/api/warehouses'),
+          employee?.id
+            ? apiClient.get(`/api/employee-stocks/by-employee/${employee.id}`)
+            : Promise.resolve({ data: { data: [] } }),
         ]);
+        const nv = {};
+        empStockRes.data.data.forEach((s) => { nv[s.product.id] = Number(s.quantity); });
+        setNvStock(nv);
         setCustomers(customersRes.data.data.filter((c) => c.branch?.id === branchId));
-        setProducts(productsRes.data.data.map((a) => a.product));
+        const prods = productsRes.data.data.map((a) => a.product);
+        setProducts(prods);
+        // He so quy doi DV ban -> DV goc (vd 1 Hop = 6 Goi): Kho NV luu theo DV goc, con nguoi dung
+        // dat theo DV ban - can de hien ton theo ca 2 DV va chan bam "+" vuot so dang cam.
+        const groupIds = [...new Set(prods.map((p) => p.uomGroup?.id).filter(Boolean))];
+        const convRes = await Promise.all(
+          groupIds.map((gid) =>
+            apiClient.get(`/api/uom-groups/${gid}/conversions`).catch(() => ({ data: { data: [] } }))
+          )
+        );
+        const factors = {};
+        groupIds.forEach((gid, i) => {
+          convRes[i].data.data.forEach((c) => { factors[`${gid}-${c.uom?.id}`] = Number(c.factor); });
+        });
+        setUomFactors(factors);
         const van = warehousesRes.data.data.find(
           (w) => w.branch?.id === branchId && w.warehouseType === 'VAN'
         );
@@ -79,7 +102,33 @@ export default function NewVanSale() {
     }
   }
 
+  // So DV goc trong 1 DV ban cua san pham (1 neu DV ban = DV goc hoac khong co quy doi).
+  function saleFactor(product) {
+    // Co san pham chua gan Nhom quy doi (uomGroup = null) -> coi nhu 1:1, khong quy doi.
+    const groupId = product?.uomGroup?.id;
+    const saleId = product?.saleUom?.id;
+    const baseId = product?.uomGroup?.baseUom?.id;
+    if (!groupId || !saleId || saleId === baseId) return 1;
+    return uomFactors[`${groupId}-${saleId}`] || 1;
+  }
+
   function changeQty(productId, delta) {
+    if (delta > 0) {
+      const product = products.find((p) => p.id === productId);
+      const factor = saleFactor(product);
+      const stock = nvStock[productId] || 0;
+      const nextBase = ((quantities[productId] || 0) + delta) * factor;
+      if (nextBase > stock) {
+        const base = product?.uomGroup?.baseUom?.name || '';
+        const sale = product?.saleUom?.name || '';
+        setError(
+          `${product?.code}: Kho NV chỉ còn ${stock.toLocaleString('vi-VN')} ${base}` +
+            (factor > 1 ? ` (1 ${sale} = ${factor} ${base}) - không đủ để bán thêm 1 ${sale}` : '')
+        );
+        return;
+      }
+    }
+    setError(null);
     setQuantities((prev) => {
       const next = Math.max(0, (prev[productId] || 0) + delta);
       return { ...prev, [productId]: next };
@@ -98,6 +147,7 @@ export default function NewVanSale() {
         quantity: qty,
         unitPrice: prices[productId] || 0,
         uomId: product?.saleUom?.id || null,
+        uomName: product?.saleUom?.name || '',
         taxRatePercent: taxRateOf(product),
       };
     });
@@ -196,9 +246,35 @@ export default function NewVanSale() {
         keyExtractor={(item) => String(item.id)}
         renderItem={({ item }) => {
           const qty = quantities[item.id] || 0;
+          const stock = nvStock[item.id] || 0;
+          // Ton kho NV luu theo DV GOC cua nhom quy doi (vd Goi), co the khac DV ban (vd Hop).
+          const baseUom = item.uomGroup?.baseUom?.name || '';
+          const saleUom = item.saleUom?.name || '';
+          const factor = saleFactor(item);
+          // Quy doi ton Kho NV sang DUNG DV dang dat (DV ban): so nguyen DV ban dat duoc + phan le
+          // DV goc con thua (vd 15 Goi, 1 Hop = 6 Goi -> "2 Hop (le 3 Goi)").
+          const wholeSale = Math.floor(stock / factor);
+          const remainderBase = Math.round((stock - wholeSale * factor) * 1000) / 1000;
+          const stockLabel = factor > 1
+            ? `${wholeSale.toLocaleString('vi-VN')} ${saleUom}` +
+              (remainderBase > 0 ? ` (lẻ ${remainderBase.toLocaleString('vi-VN')} ${baseUom})` : '')
+            : `${stock.toLocaleString('vi-VN')}${saleUom || baseUom ? ` ${saleUom || baseUom}` : ''}`;
+          const canSell = wholeSale > 0 || (factor === 1 && stock > 0);
           return (
             <View style={styles.row}>
-              <Text style={styles.rowName} numberOfLines={2}>{item.name}</Text>
+              <View style={styles.rowInfo}>
+                <Text style={styles.rowName} numberOfLines={2}>{item.name}</Text>
+                <View style={styles.rowMeta}>
+                  <Text style={styles.rowCode}>{item.code}</Text>
+                  <View style={[styles.stockChip, canSell ? styles.stockChipOk : styles.stockChipEmpty]}>
+                    <Ionicons name="cube-outline" size={11} color={canSell ? '#389e0d' : '#999'} />
+                    <Text style={[styles.stockChipText, canSell ? styles.stockTextOk : styles.stockTextEmpty]}>
+                      Tồn kho NV: {stockLabel}
+                    </Text>
+                  </View>
+                </View>
+              </View>
+              <View style={styles.stepperCol}>
               <View style={styles.stepper}>
                 <Pressable style={styles.stepBtn} onPress={() => changeQty(item.id, -1)}>
                   <Text style={styles.stepBtnText}>−</Text>
@@ -207,6 +283,8 @@ export default function NewVanSale() {
                 <Pressable style={styles.stepBtn} onPress={() => changeQty(item.id, 1)}>
                   <Text style={styles.stepBtnText}>+</Text>
                 </Pressable>
+              </View>
+              {saleUom ? <Text style={styles.stepUom}>{saleUom}{factor > 1 ? ` (${factor} ${baseUom})` : ''}</Text> : null}
               </View>
             </View>
           );
@@ -226,6 +304,8 @@ export default function NewVanSale() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#fff', padding: 16 },
   label: { fontSize: 13, fontWeight: '600', color: '#444', marginBottom: 6, marginTop: 6 },
+  stepperCol: { alignItems: 'center' },
+  stepUom: { fontSize: 11, color: '#8c8c8c', marginTop: 3 },
   customerPickerBtn: {
     flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
     borderWidth: 1, borderColor: '#ddd', borderRadius: 8, padding: 12, marginBottom: 8,
@@ -242,7 +322,19 @@ const styles = StyleSheet.create({
   customerRowTextActive: { fontWeight: '700', color: '#1677ff' },
   empty: { color: '#999', marginTop: 24, textAlign: 'center' },
   row: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#eee' },
-  rowName: { flex: 1, fontSize: 13, marginRight: 8 },
+  rowInfo: { flex: 1, marginRight: 8 },
+  rowName: { fontSize: 13, color: '#111' },
+  rowMeta: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginTop: 4 },
+  rowCode: { fontSize: 11, color: '#888' },
+  stockChip: {
+    flexDirection: 'row', alignItems: 'center', gap: 3,
+    borderRadius: 10, paddingHorizontal: 7, paddingVertical: 2,
+  },
+  stockChipOk: { backgroundColor: '#f6ffed' },
+  stockChipEmpty: { backgroundColor: '#f5f5f5' },
+  stockChipText: { fontSize: 11, fontWeight: '600' },
+  stockTextOk: { color: '#389e0d' },
+  stockTextEmpty: { color: '#999' },
   stepper: { flexDirection: 'row', alignItems: 'center' },
   stepBtn: { width: 32, height: 32, borderRadius: 16, backgroundColor: '#f0f0f0', alignItems: 'center', justifyContent: 'center' },
   stepBtnText: { fontSize: 18, fontWeight: '700', color: '#1677ff' },

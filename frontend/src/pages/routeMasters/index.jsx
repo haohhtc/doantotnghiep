@@ -58,7 +58,7 @@ const WEEK_OF_MONTH_ISO_WEEKS = weekOfMonthToIsoWeeks(new Date().getFullYear());
 // route_manager_assignment (THAY THE han module RouteSetting cu) - xem tonghop.md Nhom 5.
 // canWrite tinh trong component (khong o module scope) - xem ghi chu o pages/branches/index.jsx.
 export default function RouteMastersPage() {
-  const canWrite = hasAnyRole('ADMIN', 'WAREHOUSE_MANAGER');
+  const canWrite = hasAnyRole('ADMIN', 'WAREHOUSE_MANAGER', 'NPP_ADMIN');
   const { selectedBranchId } = useBranch();
   const [routes, setRoutes] = useState([]);
   const [sellingZones, setSellingZones] = useState([]);

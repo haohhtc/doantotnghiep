@@ -15,13 +15,17 @@
 from datetime import date
 
 import pandas as pd
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text as sql_text
 
-from db import get_dw_engine
+from db import get_dw_engine, install_tenant_middleware, resolve_branch
 
 app = FastAPI(title="ERPQLKHO AI Anomaly Detection", version="1.0")
+install_tenant_middleware(app)
+# Microservice: tu dang ky vao Service Registry de API Gateway tim theo ten (common/discovery.py).
+from common.discovery import register_with_eureka  # noqa: E402
+register_with_eureka(app, "ai-anomaly", 8003)
 
 app.add_middleware(
     CORSMiddleware,
@@ -78,12 +82,15 @@ def health():
 
 @app.get("/anomalies")
 def anomalies(
+    request: Request,
     from_date: date = Query(..., alias="from", description="Ngay bat dau (YYYY-MM-DD)"),
     to_date: date = Query(..., alias="to", description="Ngay ket thuc (YYYY-MM-DD)"),
     branchCode: str | None = None,
 ):
+    # adminNPP: chi phan tich kho cua chinh NPP minh (yeu cau chi nhanh khac -> 403).
+    branch_code = resolve_branch(request, branchCode)
     engine = get_dw_engine()
-    df = _daily_movement(engine, branchCode)
+    df = _daily_movement(engine, branch_code)
     if df.empty:
         return []
     df["d"] = pd.to_datetime(df["d"]).dt.date

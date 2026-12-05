@@ -4,7 +4,7 @@ import { View, Text, Pressable, StyleSheet, ActivityIndicator, ScrollView, Alert
 import { apiClient, errorMessage } from '../../api/client';
 import { computeLine, taxRateOf } from '../../utils/pricing';
 
-const STATUS_LABEL = { PENDING: 'Chờ xác nhận', CONFIRMED: 'Đã xác nhận', CANCELLED: 'Đã hủy' };
+const STATUS_LABEL = { PENDING: 'Chờ xác nhận', CONFIRMED: 'Đã duyệt', CANCELLED: 'Đã hủy' };
 
 // Xem chi tiet day du 1 don Van Sale. PENDING: cho sua/xoa/xac nhan (API update/delete chi cho
 // phep khi con PENDING). CONFIRMED: dan sang man invoice.js rieng de xuat hoa don.

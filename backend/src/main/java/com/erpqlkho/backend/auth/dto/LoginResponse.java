@@ -30,4 +30,7 @@ public class LoginResponse {
     // cot user.permissions) - Frontend luu vao localStorage, dung qua hasPermission() de an/hien
     // nut Them/Sua/Xac nhan/Huy... o 7 nhom uu tien (xem utils/auth.js, PermissionCatalog.java).
     private List<String> permissions;
+    // Cap HO (ADMIN hoac duoc gan chi nhanh HO - xem BranchAccess): xem moi chi nhanh + AI/Bao cao
+    // toan Cong ty. false = chi du lieu cac chi nhanh trong "branches" (vd adminNPP_xx).
+    private boolean headOffice;
 }

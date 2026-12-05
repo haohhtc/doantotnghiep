@@ -4,16 +4,20 @@
 # SQL that va dien so lieu vao cau tra loi mau - KHONG goi LLM/API ben thu 3 nao.
 #
 # Chay thu: uvicorn main:app --reload --port 8004
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 import entities
 import handlers
-from db import get_dw_engine
+from db import get_dw_engine, install_tenant_middleware, token_payload
 from nlp import INTENTS, predict_intent
 
 app = FastAPI(title="ERPQLKHO AI Chatbot", version="1.0")
+install_tenant_middleware(app)
+# Microservice: tu dang ky vao Service Registry de API Gateway tim theo ten (common/discovery.py).
+from common.discovery import register_with_eureka  # noqa: E402
+register_with_eureka(app, "ai-chatbot", 8004)
 
 # Goi truc tiep tu Frontend (khac origin voi Backend :8080) - xem docs/05-api-contract/api-endpoints.md
 # "AI Services [BE2] - duoc Backend hoac Frontend goi truc tiep".
@@ -83,7 +87,17 @@ def suggestions():
 
 
 @app.post("/chat")
-def chat(req: ChatRequest):
+def chat(req: ChatRequest, request: Request):
+    # Quyen lay tu JWT da ky (khong tin role/branchCode trong body - sua duoc tren trinh duyet):
+    # cap HO -> khong gioi han; adminNPP -> khoa vao chi nhanh dau tien duoc gan.
+    payload = token_payload(request)
+    if payload.get("ho") or payload.get("role") == "ADMIN":
+        req.role, req.branchCode = "ADMIN", None
+    else:
+        branches = payload.get("branches") or []
+        if not branches:
+            raise HTTPException(status_code=403, detail="Tai khoan chua duoc gan chi nhanh nao")
+        req.role, req.branchCode = payload.get("role") or "USER", branches[0]
     question = (req.question or "").strip()
     if not question:
         return {"answer": "Bạn hãy nhập câu hỏi nhé.", "sourceData": [], "intent": None, "confidence": 0.0}

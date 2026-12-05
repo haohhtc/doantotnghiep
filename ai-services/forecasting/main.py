@@ -18,15 +18,19 @@ from datetime import date, timedelta
 
 import numpy as np
 import pandas as pd
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from sqlalchemy import text as sql_text
 from statsmodels.tsa.holtwinters import ExponentialSmoothing
 
-from db import get_dw_engine
+from db import get_dw_engine, install_tenant_middleware, resolve_branch
 
 app = FastAPI(title="ERPQLKHO AI Forecasting", version="1.0")
+install_tenant_middleware(app)
+# Microservice: tu dang ky vao Service Registry de API Gateway tim theo ten (common/discovery.py).
+from common.discovery import register_with_eureka  # noqa: E402
+register_with_eureka(app, "ai-forecasting", 8001)
 
 # Goi truc tiep tu Frontend/Stock-Risk service (khac origin) - xem docs/05-api-contract/api-endpoints.md.
 app.add_middleware(
@@ -46,17 +50,26 @@ MOVING_AVG_WINDOW = 28
 class ForecastRequest(BaseModel):
     productId: int
     horizonDays: int = Field(default=7, gt=0, le=90)
+    # Du bao rieng 1 chi nhanh/NPP (chi tinh don ban tu kho cua chi nhanh do). Bo trong = toan Cong
+    # ty (chi cap HO). Tai khoan NPP luon bi ep ve chi nhanh cua minh - xem db.resolve_branch.
+    branchCode: str | None = None
 
 
-def _daily_series(engine, product_code: str) -> pd.Series:
+def _daily_series(engine, product_code: str, branch_code: str | None = None) -> pd.Series:
     """Tong so luong ban THEO NGAY cua 1 san pham, dap day ca ngay khong co don (=0) de co chuoi
     thoi gian lien tuc - bat buoc cho Holt-Winters (khong chap nhan chuoi bi thieu ngay)."""
-    sql = """
+    where_branch = ""
+    params = {"pc": product_code}
+    if branch_code is not None:
+        where_branch = (" AND warehouse_key IN (SELECT warehouse_key FROM dim_warehouse "
+                        "WHERE branch_code = :bc)")
+        params["bc"] = branch_code
+    sql = f"""
         SELECT so_order_date AS d, SUM(quantity) AS qty
-        FROM fact_sellout WHERE product_code = :pc
+        FROM fact_sellout WHERE product_code = :pc{where_branch}
         GROUP BY so_order_date ORDER BY d
     """
-    df = pd.read_sql(sql_text(sql), engine, params={"pc": product_code})
+    df = pd.read_sql(sql_text(sql), engine, params=params)
     if df.empty:
         return pd.Series(dtype=float)
     df["d"] = pd.to_datetime(df["d"])
@@ -133,7 +146,8 @@ def health():
 
 
 @app.post("/forecast")
-def forecast(req: ForecastRequest):
+def forecast(req: ForecastRequest, request: Request):
+    branch_code = resolve_branch(request, req.branchCode)
     engine = get_dw_engine()
     with engine.connect() as conn:
         row = conn.execute(
@@ -144,7 +158,7 @@ def forecast(req: ForecastRequest):
         raise HTTPException(404, f"Khong tim thay san pham id={req.productId} trong Data Warehouse")
     product_code = row[0]
 
-    series = _daily_series(engine, product_code)
+    series = _daily_series(engine, product_code, branch_code)
     preds = _forecast_series(series, req.horizonDays)
 
     last_date = series.index[-1].date() if len(series) else date.today()
@@ -152,4 +166,4 @@ def forecast(req: ForecastRequest):
         {"date": str(last_date + timedelta(days=i + 1)), "quantity": round(float(q), 2)}
         for i, q in enumerate(preds)
     ]
-    return {"productId": req.productId, "predictions": predictions}
+    return {"productId": req.productId, "branchCode": branch_code, "predictions": predictions}

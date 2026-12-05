@@ -27,9 +27,15 @@ public class NumberingConfigService {
         return numberingConfigRepository.findAll();
     }
 
-    @Transactional
-    public synchronized String nextNumber(String docType) {
-        NumberingConfig config = numberingConfigRepository.findByDocType(docType)
+    // Cap so trong transaction RIENG (REQUIRES_NEW) + khoa dong cau hinh (FOR UPDATE), commit ngay khi
+    // tra so. Truoc day chay CHUNG transaction voi viec tao chung tu: 2 request dong thoi (vd bam
+    // "Chuyen thanh don hang" 2 lan) deu doc current_sequence cu chua commit -> cap trung 1 so ->
+    // loi "Duplicate entry 'SO9988' for key sales_order.doc_number". synchronized khong cuu duoc vi
+    // khoa nha ra TRUOC khi transaction ngoai commit. Chung tu tao that bai sau khi cap so chi de lai
+    // 1 so bi nhay (chap nhan duoc, giong cac ERP pho bien), khong bao gio trung so.
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    public String nextNumber(String docType) {
+        NumberingConfig config = numberingConfigRepository.findByDocTypeForUpdate(docType)
                 .orElseThrow(() -> new ApiException("Chua co cau hinh danh so cho loai chung tu: " + docType));
         config.setCurrentSequence(config.getCurrentSequence() + 1);
         config.setUpdatedAt(LocalDateTime.now());

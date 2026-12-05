@@ -23,6 +23,9 @@ public class BranchDto {
     // null khi tao moi = mac dinh active=true (xu ly trong service)
     private Boolean active;
 
+    // Danh dau la HO (Tru so chinh) - chi 1 chi nhanh duoc la HO, tick HO moi se tu bo HO cu.
+    private Boolean isHo;
+
     @NotNull(message = "Cong ty khong duoc de trong")
     private Long companyId;
 

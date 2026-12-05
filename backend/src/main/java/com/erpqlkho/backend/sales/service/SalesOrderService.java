@@ -15,7 +15,9 @@ import com.erpqlkho.backend.category.warehouse.repository.WarehouseRepository;
 import com.erpqlkho.backend.category.uom.entity.Uom;
 import com.erpqlkho.backend.category.uomgroup.service.UomConversionService;
 import com.erpqlkho.backend.common.exception.ApiException;
+import com.erpqlkho.backend.inventory.service.InventoryEventPublisher;
 import com.erpqlkho.backend.sales.dto.SalesOrderDto;
+import com.erpqlkho.backend.sales.dto.VanSaleInvoiceDto;
 import com.erpqlkho.backend.sales.entity.SalesOrder;
 import com.erpqlkho.backend.sales.entity.SalesOrderDetail;
 import com.erpqlkho.backend.sales.repository.SalesOrderRepository;
@@ -48,6 +50,8 @@ public class SalesOrderService {
     private final RouteMasterRepository routeMasterRepository;
     private final EmployeeRepository employeeRepository;
     private final CustomerService customerService;
+    private final InventoryEventPublisher inventoryEventPublisher;
+    private final InvoiceService invoiceService;
 
     public org.springframework.data.domain.Page<SalesOrder> search(
             Long branchId, Long salesmanId, String status, String orderType, String search,
@@ -57,6 +61,10 @@ public class SalesOrderService {
 
     public List<SalesOrder> findAll() {
         return salesOrderRepository.findAll();
+    }
+
+    public List<SalesOrderRepository.PendingCommittedLine> findPendingCommittedLines() {
+        return salesOrderRepository.findPendingCommittedLines();
     }
 
     public SalesOrder findById(Long id) {
@@ -73,7 +81,39 @@ public class SalesOrderService {
         applyDto(order, dto);
         availabilityService.assertAvailable(order.getWarehouse(), order.getDetails(), null, order.getSalesman());
 
-        return salesOrderRepository.save(order);
+        SalesOrder saved = salesOrderRepository.save(order);
+        if ("STANDARD".equals(saved.getOrderType())) {
+            saved = autoInvoiceVanSale(saved);
+        }
+        publishOrderEvent("ORDER_CREATED", saved);
+        return saved;
+    }
+
+    // Don Van-Sales ("tien trao chao muc"): tao xong KHONG cho duyet - tu chuyen CONFIRMED va xuat
+    // luon Hoa don (ACTIVE = dang mo) cho DU so luong cua don, khong qua Don giao hang. Viec xuat hoa
+    // don tru Kho Van + Kho NV cua NVBH (InvoiceService.createVanSale). Tat ca chung 1 giao dich voi
+    // create(): thieu hang Kho NV/Kho Van thi rollback ca don, khong de lai don treo.
+    private SalesOrder autoInvoiceVanSale(SalesOrder order) {
+        if (order.getSalesman() == null) {
+            throw ApiException.conflict("Don Van-Sales phai gan NVBH ban hang (de tru dung Kho NV)");
+        }
+        order.setStatus("CONFIRMED");
+        order.setConfirmedBy(order.getCreatedBy());
+        SalesOrder confirmed = salesOrderRepository.save(order);
+
+        VanSaleInvoiceDto invoiceDto = new VanSaleInvoiceDto();
+        invoiceDto.setSalesOrderId(confirmed.getId());
+        List<VanSaleInvoiceDto.ItemDto> items = new ArrayList<>();
+        for (SalesOrderDetail detail : confirmed.getDetails()) {
+            VanSaleInvoiceDto.ItemDto item = new VanSaleInvoiceDto.ItemDto();
+            item.setProductId(detail.getProduct().getId());
+            item.setUomId(detail.getUom() != null ? detail.getUom().getId() : null);
+            item.setQuantity(detail.getQuantity());
+            items.add(item);
+        }
+        invoiceDto.setItems(items);
+        invoiceService.createVanSale(invoiceDto);
+        return confirmed;
     }
 
     @Transactional
@@ -82,13 +122,16 @@ public class SalesOrderService {
         requirePending(order);
         applyDto(order, dto);
         availabilityService.assertAvailable(order.getWarehouse(), order.getDetails(), order.getId(), order.getSalesman());
-        return salesOrderRepository.save(order);
+        SalesOrder saved = salesOrderRepository.save(order);
+        publishOrderEvent("ORDER_UPDATED", saved);
+        return saved;
     }
 
     @Transactional
     public void delete(Long id) {
         SalesOrder order = findById(id);
         requirePending(order);
+        publishOrderEvent("ORDER_DELETED", order);
         salesOrderRepository.delete(order);
     }
 
@@ -105,7 +148,9 @@ public class SalesOrderService {
 
         order.setStatus("CONFIRMED");
         order.setConfirmedBy(currentUser());
-        return salesOrderRepository.save(order);
+        SalesOrder saved = salesOrderRepository.save(order);
+        publishOrderEvent("ORDER_CONFIRMED", saved);
+        return saved;
     }
 
     @Transactional
@@ -113,7 +158,21 @@ public class SalesOrderService {
         SalesOrder order = findById(id);
         requirePending(order);
         order.setStatus("CANCELLED");
-        return salesOrderRepository.save(order);
+        SalesOrder saved = salesOrderRepository.save(order);
+        publishOrderEvent("ORDER_CANCELLED", saved);
+        return saved;
+    }
+
+    // Realtime cho trang Don hang (Web) + cot "Da dat hang" o trang Ton kho - chi nhanh lay theo kho
+    // cua don (de Web loc theo Chi nhanh dang chon o Header).
+    private void publishOrderEvent(String eventType, SalesOrder order) {
+        Warehouse warehouse = order.getWarehouse();
+        Long branchId = warehouse != null && warehouse.getBranch() != null ? warehouse.getBranch().getId() : null;
+        Employee salesman = order.getSalesman();
+        String actor = salesman != null ? salesman.getFullName()
+                : order.getCreatedBy() != null ? order.getCreatedBy().getFullName() : "";
+        inventoryEventPublisher.publish(eventType, actor, branchId, salesman == null ? null : salesman.getId(),
+                order.getDocNumber());
     }
 
     private void applyDto(SalesOrder order, SalesOrderDto dto) {

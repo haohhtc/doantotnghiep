@@ -41,6 +41,7 @@ export default function SalesRequestPage() {
   const [detailModalOpen, setDetailModalOpen] = useState(false);
   const [uomOptions, setUomOptions] = useState([]);
   const [convertModalRequest, setConvertModalRequest] = useState(null);
+  const [converting, setConverting] = useState(false);
   const [form] = Form.useForm();
   const [detailForm] = Form.useForm();
   const [convertForm] = Form.useForm();
@@ -212,7 +213,9 @@ export default function SalesRequestPage() {
   }
 
   function handleConvert() {
+    if (converting) return; // chan bam "Chuyen doi" 2 lan -> 2 request tao trung don
     convertForm.validateFields().then(({ warehouseId }) => {
+      setConverting(true);
       axiosClient
         .post(`/sales-requests/${convertModalRequest.id}/convert`, null, { params: { warehouseId } })
         .then(({ data }) => {
@@ -220,7 +223,8 @@ export default function SalesRequestPage() {
           setConvertModalRequest(null);
           loadData();
         })
-        .catch((err) => message.error(err.response?.data?.message || 'Chuyển đổi thất bại'));
+        .catch((err) => message.error(err.response?.data?.message || 'Chuyển đổi thất bại'))
+        .finally(() => setConverting(false));
     });
   }
 
@@ -392,6 +396,7 @@ export default function SalesRequestPage() {
         title={`Chuyển "${convertModalRequest?.docNumber}" thành đơn hàng bán`}
         open={!!convertModalRequest}
         onOk={handleConvert}
+        confirmLoading={converting}
         onCancel={() => setConvertModalRequest(null)}
         okText="Chuyển đổi"
         cancelText="Hủy"

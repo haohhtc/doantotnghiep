@@ -5,6 +5,7 @@ import com.erpqlkho.backend.category.employeeposition.entity.EmployeePosition;
 import com.erpqlkho.backend.category.salesmantype.entity.SalesmanType;
 import com.erpqlkho.backend.common.base.BaseEntity;
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -66,6 +67,8 @@ public class User extends BaseEntity {
     // NHIEU Chi nhanh (truoc la 1-1 qua branch_id, xem V63__user_multi_branch.sql) - 1 nguoi quyen
     // cao (vd Quan ly vung) co the duoc gan quan ly 2-3 chi nhanh cung luc. ADMIN khong doc danh
     // sach nay de gioi han (luon xem/chon duoc het moi Chi nhanh, xu ly rieng o noi dung).
+    // Cat vong lap JSON: Branch.defaultManager/defaultSalesman -> Employee.user -> User.branches -> Branch...
+    @JsonIgnoreProperties({"defaultManager", "defaultSalesman"})
     @ManyToMany(fetch = FetchType.EAGER)
     @JoinTable(name = "user_branch", joinColumns = @JoinColumn(name = "user_id"), inverseJoinColumns = @JoinColumn(name = "branch_id"))
     private List<Branch> branches = new ArrayList<>();

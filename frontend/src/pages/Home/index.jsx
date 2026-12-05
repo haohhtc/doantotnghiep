@@ -1,5 +1,5 @@
 import { Row, Col, Typography, Alert } from 'antd';
-import { getCurrentUser, hasAnyRole } from '../../utils/auth';
+import { getCurrentUser } from '../../utils/auth';
 import AiChatWidget from '../../components/AiChatWidget';
 import StockRiskWidget from '../../components/StockRiskWidget';
 import AnomalyWidget from '../../components/AnomalyWidget';
@@ -15,7 +15,9 @@ const { Title, Paragraph } = Typography;
 // dat hang duoi, rong het chieu ngang - tranh bi "chim" ben canh chatbot nhu bo cuc cu.
 export default function Home() {
   const user = getCurrentUser();
-  const canUseAi = hasAnyRole('ADMIN', 'WAREHOUSE_MANAGER');
+  // AI cap cho ca adminHO lan adminNPP: cac service AI tu ep pham vi theo JWT - adminNPP chi thay
+  // ket qua AI cua chinh NPP minh (xem ai-services/common/auth_scope.py).
+  const canUseAi = !!user;
 
   return (
     <div>

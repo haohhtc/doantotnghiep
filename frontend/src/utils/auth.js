@@ -26,6 +26,13 @@ export function hasPermission(code) {
   return Array.isArray(permissions) && permissions.includes(code);
 }
 
+// Cap HO (adminHO / ADMIN): xem moi chi nhanh + AI/Bao cao toan Cong ty. false = chi du lieu cac
+// chi nhanh duoc gan (adminNPP_xx, Thu kho...) - Backend chan that qua BranchAccessFilter.
+export function isHeadOffice() {
+  const user = getCurrentUser();
+  return !!user && (user.headOffice === true || user.role === 'ADMIN');
+}
+
 // Chi nhanh (NPP) nguoi dung dang thuoc ve - null neu ADMIN (Admin HO, khong gioi han chi
 // nhanh) hoac tai khoan chua duoc gan chi nhanh. Dung de gui kem len AI Chatbot, chan khong cho
 // hoi du lieu chi nhanh/NPP khac - xem components/AiChatWidget.jsx + ai-services/chatbot/main.py.

@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react';
 import { useStorageState } from './useStorageState';
 import { apiClient } from '../api/client';
-import { setToken, clearToken } from '../api/tokenStorage';
+import { setToken, clearToken, setTenant } from '../api/tokenStorage';
 
 const SessionContext = createContext(null);
 
@@ -15,7 +15,10 @@ export function SessionProvider({ children }) {
   const [[isLoading, sessionRaw], setSessionRaw] = useStorageState('session');
   const session = sessionRaw ? JSON.parse(sessionRaw) : null;
 
-  async function signIn(username, password) {
+  async function signIn(tenantCode, username, password) {
+    // Luu tenant TRUOC khi goi dang nhap - interceptor gan X-Tenant cho chinh request nay, Backend
+    // kiem tra tai khoan trong database cua Cong ty do.
+    await setTenant(tenantCode);
     const res = await apiClient.post('/api/auth/login', { username, password });
     const { token, fullName, role } = res.data.data;
     // Luu token truoc, de apiClient (interceptor doc token) dinh kem dung token cho cau goi
@@ -31,7 +34,7 @@ export function SessionProvider({ children }) {
       // cac man hinh can Nhan vien (Kho NV, Ung/Tra hang, Ban hang Van Sale) se tu bao loi rieng.
       employee = null;
     }
-    setSessionRaw(JSON.stringify({ username, fullName, role, employee }));
+    setSessionRaw(JSON.stringify({ tenant: tenantCode, username, fullName, role, employee }));
   }
 
   async function signOut() {

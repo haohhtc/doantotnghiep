@@ -3,9 +3,10 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { View, Text, TextInput, Pressable, StyleSheet, ScrollView, ActivityIndicator } from 'react-native';
 import { useSession } from '../../ctx/SessionContext';
 import { apiClient, errorMessage } from '../../api/client';
+import { todayLocal } from '../../utils/date';
 import { computeLine } from '../../utils/pricing';
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = todayLocal;
 
 // Buoc 2: Xem lai & Xac nhan don Van Sale truoc khi gui (giong preorder/review.js).
 export default function ReviewVanSale() {
@@ -52,7 +53,7 @@ export default function ReviewVanSale() {
       {items.map((l, idx) => (
         <View key={l.productId} style={styles.row}>
           <Text style={styles.rowName} numberOfLines={2}>{l.name}</Text>
-          <Text style={styles.rowQty}>{l.quantity}</Text>
+          <Text style={styles.rowQty}>{l.quantity}{l.uomName ? ` ${l.uomName}` : ''}</Text>
           <Text style={styles.rowPrice}>{l.unitPrice.toLocaleString('vi-VN')}</Text>
           <Text style={styles.rowTax}>{l.taxRatePercent || 0}%</Text>
           <Text style={styles.rowTotal}>{lineTotals[idx].total.toLocaleString('vi-VN')}</Text>
@@ -86,7 +87,7 @@ export default function ReviewVanSale() {
       {error ? <Text style={styles.error}>{error}</Text> : null}
 
       <Pressable style={styles.submitBtn} onPress={handleSubmit} disabled={submitting}>
-        {submitting ? <ActivityIndicator color="#fff" /> : <Text style={styles.submitText}>Hoàn tất & Gửi dữ liệu</Text>}
+        {submitting ? <ActivityIndicator color="#fff" /> : <Text style={styles.submitText}>Hoàn tất & Xuất hóa đơn</Text>}
       </Pressable>
     </ScrollView>
   );
@@ -97,7 +98,7 @@ const styles = StyleSheet.create({
   sectionTitle: { fontSize: 14, fontWeight: '700', marginBottom: 8 },
   row: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#eee' },
   rowName: { flex: 1, fontSize: 12, marginRight: 4 },
-  rowQty: { width: 36, fontSize: 12, textAlign: 'center' },
+  rowQty: { width: 52, fontSize: 12, textAlign: 'center' },
   rowPrice: { width: 64, fontSize: 12, textAlign: 'right' },
   rowTax: { width: 40, fontSize: 12, textAlign: 'right', color: '#999' },
   rowTotal: { width: 72, fontSize: 12, fontWeight: '700', textAlign: 'right', color: '#d4380d' },

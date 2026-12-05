@@ -1,6 +1,8 @@
 package com.erpqlkho.backend.auth.security;
 
 import com.erpqlkho.backend.system.repository.ActiveSessionRepository;
+import com.erpqlkho.backend.tenant.TenantContext;
+import com.erpqlkho.backend.tenant.TenantProperties;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -24,6 +26,7 @@ public class JwtAuthFilter extends OncePerRequestFilter {
     private final JwtUtil jwtUtil;
     private final CustomUserDetailsService userDetailsService;
     private final ActiveSessionRepository activeSessionRepository;
+    private final TenantProperties tenantProperties;
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
@@ -34,7 +37,8 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         if (header != null && header.startsWith("Bearer ")) {
             String token = header.substring(7);
 
-            if (jwtUtil.isValid(token) && !isRevoked(token) && SecurityContextHolder.getContext().getAuthentication() == null) {
+            if (jwtUtil.isValid(token) && belongsToCurrentTenant(token) && !isRevoked(token)
+                    && SecurityContextHolder.getContext().getAuthentication() == null) {
                 String username = jwtUtil.extractUsername(token);
                 UserDetails userDetails = userDetailsService.loadUserByUsername(username);
 
@@ -46,6 +50,18 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         }
 
         chain.doFilter(request, response);
+    }
+
+    // Token chi hop le o dung Cong ty da dang nhap (claim "tenant", xem JwtUtil) - gui token Orion
+    // kem X-Tenant: ACE -> coi nhu chua dang nhap (401), khong cho "nhay" sang database Cong ty khac.
+    // Token cu cap truoc khi co multi-tenant (khong co claim) chi duoc chap nhan o tenant mac dinh.
+    private boolean belongsToCurrentTenant(String token) {
+        String tokenTenant = jwtUtil.extractTenant(token);
+        String current = TenantContext.getTenant();
+        if (tokenTenant == null) {
+            return current == null || current.equalsIgnoreCase(tenantProperties.defaultTenant().getCode());
+        }
+        return tokenTenant.equalsIgnoreCase(current);
     }
 
     // Login Device Management (V30) - diem rui ro cao nhat, chay cho MOI request co xac thuc.

@@ -9,6 +9,7 @@ const { Title } = Typography;
 
 const ROLE_OPTIONS = [
   { value: 'ADMIN', label: 'ADMIN' },
+  { value: 'NPP_ADMIN', label: 'NPP_ADMIN' },
   { value: 'WAREHOUSE_MANAGER', label: 'WAREHOUSE_MANAGER' },
   { value: 'SALES_STAFF', label: 'SALES_STAFF' },
 ];

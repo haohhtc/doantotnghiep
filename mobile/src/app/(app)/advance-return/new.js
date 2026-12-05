@@ -8,10 +8,11 @@ import {
   StyleSheet,
   FlatList,
   ActivityIndicator,
-  Alert,
 } from 'react-native';
 import { useSession } from '../../../ctx/SessionContext';
+import { setFlash } from '../../../ctx/flash';
 import { apiClient, errorMessage } from '../../../api/client';
+import { todayLocal } from '../../../utils/date';
 
 // Ung hang: lay hang tu Kho Main sang mang theo (cong Kho Van chi nhanh + Kho NV cua minh).
 // Tra hang: tra lai hang dang mang theo ve Kho Main (tru Kho Van chi nhanh + Kho NV cua minh).
@@ -94,16 +95,19 @@ export default function NewAdvanceReturn() {
     setError(null);
     const endpoint = mode === 'advance' ? '/api/van-sale-advances' : '/api/van-sale-returns';
     try {
-      await apiClient.post(endpoint, {
-        docDate: new Date().toISOString().slice(0, 10),
+      const res = await apiClient.post(endpoint, {
+        docDate: todayLocal(),
         employeeId: employee.id,
         items,
       });
       // Ca Ung hang lan Tra hang gio deu CHI tao phieu (DRAFT = "Cho xac nhan"), KHONG tu goi
       // /confirm nua - phai cho thu kho xac nhan/tu choi tren Web (trang "Xac nhan di chuyen hang
       // ton kho") moi thuc su chuyen ton kho - xem VanSaleReturnService/VanSaleAdvanceService.
-      const title = mode === 'advance' ? 'Phiếu ứng hàng đang chờ kho xác nhận.' : 'Phiếu trả hàng đang chờ kho xác nhận.';
-      Alert.alert('Đã gửi yêu cầu', title, [{ text: 'OK', onPress: () => router.back() }]);
+      // Quay ve danh sach NGAY, danh sach hien banner thanh cong (khong dung Alert.alert - tren web
+      // no khong hien gi, truoc day man hinh dung im cho 1 nut OK khong bao gio xuat hien).
+      setFlash({ mode, docNumber: res.data?.data?.docNumber });
+      if (router.canGoBack()) router.back();
+      else router.replace({ pathname: '/advance-return', params: { mode } });
     } catch (e) {
       setError(errorMessage(e));
     } finally {

@@ -12,6 +12,7 @@ const { Title } = Typography;
 // Khop voi Role.code that trong DB (xem V1__init_schema.sql + V7__seed_roles_and_test_users.sql).
 const ROLE_OPTIONS = [
   { value: 'ADMIN', label: 'Quản trị viên' },
+  { value: 'NPP_ADMIN', label: 'Quản trị NPP' },
   { value: 'WAREHOUSE_MANAGER', label: 'Quản lý kho' },
   { value: 'SALES_STAFF', label: 'Nhân viên bán hàng' },
 ];
