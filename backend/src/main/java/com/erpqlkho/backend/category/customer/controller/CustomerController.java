@@ -4,6 +4,7 @@ import com.erpqlkho.backend.category.customer.dto.CustomerDto;
 import com.erpqlkho.backend.category.customer.dto.CustomerRouteInfoDto;
 import com.erpqlkho.backend.category.customer.entity.Customer;
 import com.erpqlkho.backend.category.customer.service.CustomerService;
+import com.erpqlkho.backend.category.routemaster.service.RouteVisibilityService;
 import com.erpqlkho.backend.common.response.ApiResponse;
 import com.erpqlkho.backend.common.response.PageResponse;
 import jakarta.validation.Valid;
@@ -28,10 +29,22 @@ import java.util.List;
 public class CustomerController {
 
     private final CustomerService customerService;
+    private final RouteVisibilityService routeVisibilityService;
 
+    // Mac dinh (khong truyen todayOnly): tra ve FULL list nhu truoc gio - dung cho moi noi can CHON
+    // khach hang (vd Select luc Tao don hang) KHONG bi anh huong, van tao don duoc cho khach "trai
+    // tuyen/trai tuan" nhu thiet ke goc (chi canh bao bang tag "Trai tuyen", khong chan).
+    // ?todayOnly=true (CHI man "Khach hang hom nay" cua App dung - xem customers/index.js): NVBH chi
+    // thay khach hang dung Tuyen dang duoc gan + dung lich ghe tham (Thu/Tuan) hom nay + CHUA bam
+    // "Ket thuc ghe tham" - xem RouteVisibilityService. Tai khoan khac (ADMIN, adminNPP_xx, Thu
+    // kho...) khong bi gioi han gi du co truyen todayOnly (tra ve null = full list).
     @GetMapping
-    public ApiResponse<List<Customer>> findAll() {
-        return ApiResponse.ok(customerService.findAll());
+    public ApiResponse<List<Customer>> findAll(@RequestParam(required = false) Boolean todayOnly) {
+        List<Customer> all = customerService.findAll();
+        if (!Boolean.TRUE.equals(todayOnly)) return ApiResponse.ok(all);
+        java.util.Set<Long> visible = routeVisibilityService.visibleCustomerIdsForCurrentUser();
+        if (visible == null) return ApiResponse.ok(all);
+        return ApiResponse.ok(all.stream().filter(c -> visible.contains(c.getId())).toList());
     }
 
     // Dung rieng cho luoi "Quan ly khach hang" (phan trang + loc server-side).

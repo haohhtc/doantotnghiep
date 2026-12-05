@@ -1,10 +1,28 @@
+import { useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
-import { View, Text, Pressable, StyleSheet } from 'react-native';
+import { View, Text, Pressable, StyleSheet, ActivityIndicator, Alert } from 'react-native';
+import { apiClient, errorMessage } from '../../../api/client';
 
 // Danh sach Tac vu cho 1 luot ghe tham (yeu cau tv2) - 2 tac vu: PreOrder va Van Sale, dieu huong
-// sang man tao don tuong ung voi khach hang da chon san.
+// sang man tao don tuong ung voi khach hang da chon san. "Ket thuc ghe tham": truoc chi la
+// router.back() thuan (khong ghi gi ca - xem dalam.md) - gio GOI THAT API ghi nhan da ghe tham
+// khach hang nay HOM NAY, de khach hang do bien mat khoi danh sach "Khach hang hom nay" (xem
+// RouteVisibilityService o backend) - khong can tao don moi hoan tat duoc luot ghe tham.
 export default function Visit() {
   const { customerId, customerName } = useLocalSearchParams();
+  const [completing, setCompleting] = useState(false);
+
+  async function handleCompleteVisit() {
+    setCompleting(true);
+    try {
+      await apiClient.post('/api/route-visits', { customerId: Number(customerId) });
+      router.back();
+    } catch (e) {
+      Alert.alert('Không thể kết thúc ghé thăm', errorMessage(e));
+    } finally {
+      setCompleting(false);
+    }
+  }
 
   return (
     <View style={styles.container}>
@@ -35,8 +53,12 @@ export default function Visit() {
         <Text style={styles.arrow}>›</Text>
       </Pressable>
 
-      <Pressable style={styles.doneBtn} onPress={() => router.back()}>
-        <Text style={styles.doneBtnText}>← Kết thúc ghé thăm</Text>
+      <Pressable style={styles.doneBtn} onPress={handleCompleteVisit} disabled={completing}>
+        {completing ? (
+          <ActivityIndicator color="#666" />
+        ) : (
+          <Text style={styles.doneBtnText}>← Kết thúc ghé thăm</Text>
+        )}
       </Pressable>
     </View>
   );

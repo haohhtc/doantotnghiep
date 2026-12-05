@@ -6,9 +6,11 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSession } from '../../../ctx/SessionContext';
 import { apiClient, errorMessage } from '../../../api/client';
 
-// Man hinh Khach hang don gian (yeu cau tv2) - bam "Ghe tham" mo man hinh Tac vu (Pre-order/
-// Van Sale) cho dung khach hang do. Khong luu lai "da ghe tham luc nao" vao DB (chua can bao cao
-// thoi gian ghe tham o v1 nay) - chi dieu huong thuan o app.
+// Man hinh "Khach hang hom nay" - bam "Ghe tham" mo man hinh Tac vu (Pre-order/Van Sale) cho dung
+// khach hang do. GET /api/customers da duoc Backend tu loc san (RouteVisibilityService) chi con
+// dung khach hang thuoc Tuyen dang gan + dung lich ghe tham (Thu/Tuan) hom nay + CHUA bam "Ket thuc
+// ghe tham" - khong can loc gi them o Frontend. useFocusEffect tu tai lai moi khi quay ve tu man
+// Visit nen khach vua "Ket thuc ghe tham" se bien mat ngay, khong can code rieng.
 export default function CustomersList() {
   const { session } = useSession();
   const employee = session?.employee;
@@ -27,7 +29,7 @@ export default function CustomersList() {
     setLoading(true);
     setError(null);
     try {
-      const res = await apiClient.get('/api/customers');
+      const res = await apiClient.get('/api/customers', { params: { todayOnly: true } });
       const mine = res.data.data.filter((c) => c.branch?.id === branchId);
       setCustomers(mine);
     } catch (e) {
