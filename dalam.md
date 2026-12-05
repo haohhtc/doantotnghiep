@@ -1401,3 +1401,11 @@ Tất cả đã test qua API/WebSocket thật, build backend + bundle mobile đ�
 **Đã làm (mobile)**: `customers/index.js` gọi `GET /customers?todayOnly=true`; `customers/visit.js` nút "Kết thúc ghé thăm" giờ gọi thật `POST /api/route-visits` rồi mới quay lại màn danh sách (tự tải lại nhờ `useFocusEffect` sẵn có, không cần code thêm).
 
 **Đã test qua API thật**: xác nhận EMP-sale01 (Tuyến R-HCM-01) hôm nay (Thứ 7, tuần ISO 49) đúng là KHÔNG có khách hàng nào lên lịch (đã kiểm tra chéo bằng SQL trực tiếp - dữ liệu mẫu hiện tại không có dòng nào lên lịch đúng tuần 49, không phải lỗi code). Test riêng API "Kết thúc ghé thăm": gọi 2 lần liên tiếp cho cùng khách hàng trong ngày - chỉ tạo đúng 1 dòng ghi nhận (không lỗi trùng, đã dọn dữ liệu test). Xác nhận `GET /customers` (không kèm `todayOnly`) vẫn trả đủ 480 khách như cũ. Build backend sạch.
+
+## 📅 Nạp dữ liệu lịch ghé thăm cho 15 ngày tới (2026-12-05 → 2026-12-19) (2026-12-05)
+
+**Yêu cầu**: vì test thấy hôm nay (tuần 49) đang trống hoàn toàn (không phải lỗi, chỉ là dữ liệu mẫu cũ không phủ tới tuần này), người dùng muốn nạp thêm dữ liệu để các NVBH có khách hàng hiện ra trong 15 ngày tới, phục vụ test/demo tính năng "Khách hàng hôm nay" vừa làm.
+
+**Đã làm**: 15 ngày tới (2026-12-05 → 2026-12-19) rơi vào đúng 3 Tuần ISO: **49, 50, 51**. Với cả 500 dòng `route_master_outlet` thuộc 33 Tuyến đang có NVBH hoạt động (áp dụng cho `WEB_ORN` - chưa làm cho `WEB_ACE`/`WEB_BEL` vì 2 tenant đó hiện chỉ dùng để test, chưa ai thao tác thật), **gộp thêm 3 tuần 49/50/51** vào cột `visit_weeks` sẵn có của từng dòng (giữ nguyên lịch Thứ trong tuần đã có sẵn, chỉ thêm tuần - không đổi/xóa dữ liệu lịch gốc nào). Đã backup `visit_weeks` gốc vào bảng `route_master_outlet_backup_20261205` trước khi sửa, phòng khi cần khôi phục lại.
+
+**Đã xác nhận qua API thật**: `sale01` giờ thấy đúng **10 khách hàng** cho hôm nay (trước đó là 0); tổng toàn hệ thống có **233 khách hàng** khớp lịch hôm nay (Thứ 7, tuần 49) - trải đều hợp lý trên 33 Tuyến đang hoạt động. Dữ liệu các ngày còn lại trong 15 ngày tới cũng đã được phủ tương tự (mọi tổ hợp Thứ trong tuần của mỗi khách hàng đều rơi vào ít nhất 1 ngày trong khoảng tuần 49-51).
