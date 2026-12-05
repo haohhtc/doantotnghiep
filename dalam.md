@@ -1409,3 +1409,11 @@ Tất cả đã test qua API/WebSocket thật, build backend + bundle mobile đ�
 **Đã làm**: 15 ngày tới (2026-12-05 → 2026-12-19) rơi vào đúng 3 Tuần ISO: **49, 50, 51**. Với cả 500 dòng `route_master_outlet` thuộc 33 Tuyến đang có NVBH hoạt động (áp dụng cho `WEB_ORN` - chưa làm cho `WEB_ACE`/`WEB_BEL` vì 2 tenant đó hiện chỉ dùng để test, chưa ai thao tác thật), **gộp thêm 3 tuần 49/50/51** vào cột `visit_weeks` sẵn có của từng dòng (giữ nguyên lịch Thứ trong tuần đã có sẵn, chỉ thêm tuần - không đổi/xóa dữ liệu lịch gốc nào). Đã backup `visit_weeks` gốc vào bảng `route_master_outlet_backup_20261205` trước khi sửa, phòng khi cần khôi phục lại.
 
 **Đã xác nhận qua API thật**: `sale01` giờ thấy đúng **10 khách hàng** cho hôm nay (trước đó là 0); tổng toàn hệ thống có **233 khách hàng** khớp lịch hôm nay (Thứ 7, tuần 49) - trải đều hợp lý trên 33 Tuyến đang hoạt động. Dữ liệu các ngày còn lại trong 15 ngày tới cũng đã được phủ tương tự (mọi tổ hợp Thứ trong tuần của mỗi khách hàng đều rơi vào ít nhất 1 ngày trong khoảng tuần 49-51).
+
+## 🔒 Chỉ được ghé thăm 1 Khách hàng tại 1 thời điểm (2026-12-05)
+
+**Yêu cầu**: sau khi bấm "Ghé thăm" 1 khách hàng, phải bấm "Kết thúc ghé thăm" cho khách đó xong mới được ghé khách hàng khác.
+
+**Đã làm**: thêm `VisitContext.js` (Context mới, CHỈ lưu trong bộ nhớ - giống quyết định đã chốt cho `NotificationContext` trước đây, không dùng AsyncStorage) theo dõi "đang ghé thăm khách hàng nào" (`activeVisit`). `customers/index.js`: nút "→ Ghé thăm" của MỌI khách hàng khác bị khóa (xám, không bấm được) khi đang có 1 lượt ghé thăm dở dang; thêm 1 banner vàng ở đầu danh sách "Đang ghé thăm: [tên khách]" - bấm vào quay lại đúng màn Visit đang dở; khách đang ghé đổi chữ nút thành "→ Tiếp tục ghé thăm". `customers/visit.js`: bấm "Kết thúc ghé thăm" (sau khi gọi API thành công) mới gọi `endVisit()` mở khóa lại.
+
+**Lưu ý**: đây là ràng buộc ở tầng Frontend (điều hướng/UX), không phải chặn ở Backend - nếu app bị tắt giữa chừng 1 lượt ghé thăm thì mở lại app sẽ tự do (không bị kẹt khóa mãi), khớp đúng quyết định "không cần lưu bền" đã chốt trước đây cho phần thông báo.

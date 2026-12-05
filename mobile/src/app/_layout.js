@@ -3,6 +3,7 @@ import { Stack } from 'expo-router';
 import { ActivityIndicator, View } from 'react-native';
 import { SessionProvider, useSession } from '../ctx/SessionContext';
 import { NotificationProvider } from '../ctx/NotificationContext';
+import { VisitProvider } from '../ctx/VisitContext';
 import { initBaseUrl } from '../api/client';
 
 export default function RootLayout() {
@@ -23,7 +24,9 @@ export default function RootLayout() {
   return (
     <SessionProvider>
       <NotificationProvider>
-        <RootNavigator />
+        <VisitProvider>
+          <RootNavigator />
+        </VisitProvider>
       </NotificationProvider>
     </SessionProvider>
   );
