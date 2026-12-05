@@ -22,6 +22,7 @@ import com.erpqlkho.backend.sales.entity.SalesOrder;
 import com.erpqlkho.backend.sales.entity.SalesOrderDetail;
 import com.erpqlkho.backend.sales.repository.SalesOrderRepository;
 import com.erpqlkho.backend.system.service.NumberingConfigService;
+import com.erpqlkho.backend.tenant.TenantContext;
 import com.erpqlkho.backend.user.entity.User;
 import com.erpqlkho.backend.user.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
@@ -120,6 +121,7 @@ public class SalesOrderService {
     public SalesOrder update(Long id, SalesOrderDto dto) {
         SalesOrder order = findById(id);
         requirePending(order);
+        requireWebForPreOrder(order, "sua");
         applyDto(order, dto);
         availabilityService.assertAvailable(order.getWarehouse(), order.getDetails(), order.getId(), order.getSalesman());
         SalesOrder saved = salesOrderRepository.save(order);
@@ -131,6 +133,7 @@ public class SalesOrderService {
     public void delete(Long id) {
         SalesOrder order = findById(id);
         requirePending(order);
+        requireWebForPreOrder(order, "xoa");
         publishOrderEvent("ORDER_DELETED", order);
         salesOrderRepository.delete(order);
     }
@@ -144,6 +147,7 @@ public class SalesOrderService {
     public SalesOrder confirm(Long id) {
         SalesOrder order = findById(id);
         requirePending(order);
+        requireWebForPreOrder(order, "xac nhan");
         availabilityService.assertAvailable(order.getWarehouse(), order.getDetails(), order.getId(), order.getSalesman());
 
         order.setStatus("CONFIRMED");
@@ -249,6 +253,16 @@ public class SalesOrderService {
     private void requirePending(SalesOrder order) {
         if (!"PENDING".equals(order.getStatus())) {
             throw ApiException.conflict("Don hang khong con o trang thai cho xac nhan");
+        }
+    }
+
+    // Don Pre-order: NVBH tren App CHI duoc tao don (dang PENDING), moi thao tac sau do (Sua/Xoa/
+    // Xac nhan) phai lam tren Web (nguoi khac duyet) - theo yeu cau nguoi dung. Don Van-Sales
+    // (STANDARD) khong bi han che vi da tu dong CONFIRMED ngay luc tao (xem autoInvoiceVanSale()),
+    // requirePending() da tu chan sua/xoa/xac nhan lai duoc roi nen khong can kiem tra them o day.
+    private void requireWebForPreOrder(SalesOrder order, String action) {
+        if ("PRE_ORDER".equals(order.getOrderType()) && TenantContext.SOURCE_APP.equals(TenantContext.getSource())) {
+            throw ApiException.conflict("Don Pre-order chi duoc " + action + " tren Web, khong duoc tren App");
         }
     }
 
