@@ -1377,3 +1377,11 @@ Tất cả đã test qua API/WebSocket thật, build backend + bundle mobile đ�
 **Đã test qua API thật**: tạo 1 đơn Pre-order test, gọi `/confirm` và `/{id}` (DELETE) kèm header `X-Client: APP` → đều bị từ chối đúng thông báo; gọi lại KHÔNG kèm header (= Web) → thành công bình thường. Đã dọn đơn test sau khi xác nhận. Build backend + frontend đều sạch.
 
 **Lưu ý**: trong lúc làm, tv2 còn push thêm 1 đợt (build APK qua EAS, deploy Web lên Vercel, script `start-all`/`stop-all` bật/tắt toàn bộ hệ thống 1 lần bấm) - không liên quan trực tiếp phần đang làm, chỉ ghi nhận đã kéo về đầy đủ, không conflict gì thêm.
+
+## 🔔 Thêm thông báo cho App khi Web xác nhận đơn Pre-order (2026-12-05)
+
+**Người dùng hỏi**: sau khi Web xác nhận đơn Pre-order, NVBH có nhận được thông báo trên App không? Kiểm tra thấy `SalesOrderService.confirm()` (tv2 thêm) đã bắn sự kiện `ORDER_CONFIRMED` qua WebSocket, nhưng `NotificationContext.js` bên App chỉ đang lắng nghe 4 loại sự kiện của Ứng/Trả hàng - chưa xử lý `ORDER_CONFIRMED` nên chưa có thông báo nào cả.
+
+**Đã sửa**: `NotificationContext.js` thêm nhóm `ORDER_EVENTS = ['ORDER_CONFIRMED']` vào danh sách lắng nghe, hiện thông báo "Đơn hàng đã được xác nhận" kèm số đơn - cùng cơ chế banner hệ thống + cập nhật `lastInventoryEvent` (để màn hình đang mở tự tải lại) y hệt Ứng/Trả hàng đã có.
+
+**Xác nhận đường đi dữ liệu đúng**: lúc đầu lo App tạo đơn Pre-order không gửi kèm `salesmanId` (NVBH nào) thì thông báo sẽ không biết gửi cho ai - kiểm tra lại `SalesOrderService.applyDto()` thấy Backend đã tự suy ra đúng NVBH từ Tuyến bán hàng gán cho Khách hàng (`customerService.findRouteInfo()`) nếu client không gửi kèm - không cần sửa gì thêm, đường đi dữ liệu đã đúng sẵn.
