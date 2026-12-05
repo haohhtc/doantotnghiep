@@ -3,9 +3,10 @@ import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import { Client } from '@stomp/stompjs';
 import { useSession } from './SessionContext';
-import { BASE_URL } from '../api/client';
+import { getBaseUrl } from '../api/client';
 
-const WS_URL = BASE_URL.replace(/^http/, 'ws') + '/ws-native';
+// Tinh luc ket noi (khong phai luc nap module) - APK lay link backend tu Vercel sau khi mo app.
+const wsUrl = () => getBaseUrl().replace(/^http/, 'ws') + '/ws-native';
 const NOTIF_MAX = 30;
 
 // Bao cho App khi phieu Ung hang / Tra hang CUA DUNG NVBH nay vua duoc thu kho Xac nhan/Tu choi
@@ -79,7 +80,7 @@ export function NotificationProvider({ children }) {
     if (!employeeId || Platform.OS === 'web') return undefined;
 
     const client = new Client({
-      brokerURL: WS_URL,
+      brokerURL: wsUrl(),
       reconnectDelay: 5000,
       onConnect: () => {
         const ADVANCE_EVENTS = ['ADVANCE_CONFIRMED', 'ADVANCE_REJECTED'];

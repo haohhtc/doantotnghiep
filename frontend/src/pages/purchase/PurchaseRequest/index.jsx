@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Typography, Input, InputNumber, Button, Table, Tag, Space, Modal, Form, Select, Row, Col, Popconfirm, message,
 } from 'antd';
@@ -84,6 +85,58 @@ export default function PurchaseRequestPage() {
   useEffect(() => {
     loadData();
   }, []);
+
+  // Den tu nut "Tao yeu cau mua hang" cua widget AI Du bao het hang (trang chu): mo san form tao
+  // moi, dien kho CHINH cua chi nhanh + cac san pham/so luong AI goi y (DVT goc, cung don vi ton
+  // kho) + gia mua tra tu Bang gia. NCC mac dinh = NCC chi nhanh hay dat nhat (nguoi dung doi duoc).
+  const location = useLocation();
+  const navigate = useNavigate();
+  const aiReorder = location.state?.aiReorder;
+  useEffect(() => {
+    if (loading || !aiReorder) return;
+    navigate(location.pathname, { replace: true, state: null }); // F5 khong mo lai form
+    const branchId = aiReorder.branchId || selectedBranchId;
+    const branchWarehouses = warehouses.filter((w) => w.branch?.id === branchId);
+    const warehouse = branchWarehouses.find((w) => w.warehouseType === 'MAIN') || branchWarehouses[0];
+    const supplierCount = {};
+    requests
+      .filter((r) => r.warehouse?.branch?.id === branchId && r.supplier?.id)
+      .forEach((r) => { supplierCount[r.supplier.id] = (supplierCount[r.supplier.id] || 0) + 1; });
+    const topSupplier = Object.entries(supplierCount).sort((a, b) => b[1] - a[1])[0]?.[0];
+    const today = new Date().toISOString().slice(0, 10);
+
+    openCreateModal();
+    form.setFieldsValue({
+      warehouseId: warehouse?.id,
+      supplierId: topSupplier ? Number(topSupplier) : undefined,
+      reason: 'Bổ sung hàng sắp hết theo AI Dự báo hết hàng',
+      remarks: 'Đề xuất tự động từ AI Dự báo hết hàng (trang chủ) - số lượng giúp tồn kho đủ bán ~21 ngày',
+    });
+    Promise.all(aiReorder.items.map((it) => axiosClient
+      .get('/price-lists/lookup', { params: { productId: it.productId, warehouseId: warehouse?.id, purpose: 'PURCHASE', date: today } })
+      .then(({ data }) => data.data)
+      .catch(() => undefined)))
+      .then((prices) => {
+        // Chua cau hinh Bang gia mua -> lay gia mua GAN NHAT cua san pham trong cac YC mua hang truoc.
+        const lastPrice = (productId) => {
+          const hit = [...requests]
+            .sort((a, b) => String(b.docDate).localeCompare(String(a.docDate)))
+            .flatMap((r) => r.items || [])
+            .find((d) => d.product?.id === productId && d.unitPrice != null);
+          return hit ? Number(hit.unitPrice) : undefined;
+        };
+        setDetailRows(aiReorder.items.map((it, i) => ({
+          id: Date.now() + i,
+          productId: it.productId,
+          quantity: it.quantity,
+          unitPrice: prices[i] ?? lastPrice(it.productId),
+          discountPercent: 0,
+          note: 'AI gợi ý',
+        })));
+        message.info(`Đã điền sẵn ${aiReorder.items.length} sản phẩm AI gợi ý - kiểm tra nhà cung cấp, giá rồi bấm Lưu.`);
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, aiReorder]);
 
   const filteredRequests = requests.filter((r) => {
     if (selectedBranchId && r.warehouse?.branch?.id !== selectedBranchId) return false;

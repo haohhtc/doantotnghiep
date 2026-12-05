@@ -1,9 +1,25 @@
+import { useEffect, useState } from 'react';
 import { Stack } from 'expo-router';
 import { ActivityIndicator, View } from 'react-native';
 import { SessionProvider, useSession } from '../ctx/SessionContext';
 import { NotificationProvider } from '../ctx/NotificationContext';
+import { initBaseUrl } from '../api/client';
 
 export default function RootLayout() {
+  // APK doc lap: lay link backend hien tai tu Vercel TRUOC khi goi API nao (xem api/client.js).
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    initBaseUrl().finally(() => setReady(true));
+  }, []);
+
+  if (!ready) {
+    return (
+      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+        <ActivityIndicator size="large" />
+      </View>
+    );
+  }
+
   return (
     <SessionProvider>
       <NotificationProvider>

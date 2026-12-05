@@ -155,6 +155,9 @@ def extract_sellout(engine):
             wh.code                                            AS warehouse_code,
 
             sod.quantity                                       AS quantity,
+            -- So luong quy ve DVT GOC (cung don vi voi ton kho) - AI du bao/rui ro thieu hang phai
+            -- dung cot nay, vi "quantity" la theo DVT cua tung dong don (luc thung, luc goi).
+            COALESCE(sod.base_quantity, sod.quantity)          AS base_quantity,
             sod.unit_price                                     AS unit_price,
             sod.amount                                         AS line_amount,
             COALESCE(tg.rate_percent, 0)                       AS tax_rate,

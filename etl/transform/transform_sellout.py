@@ -29,7 +29,7 @@ FACT_SELLOUT_COLS = [
     "salesperson_code", "salesperson_name",
     "supervisor_code", "supervisor_name",
     "warehouse_code",
-    "quantity", "unit_price", "line_amount",
+    "quantity", "base_quantity", "unit_price", "line_amount",
     "tax_rate", "tax_amount", "line_amount_after_tax",
     "discount_amount", "line_amount_before_discount",
     "invoice_number", "invoice_date", "invoice_line_total",

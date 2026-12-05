@@ -50,3 +50,7 @@ etl/data/*.csv
 deploy/.env
 # deploy/data/*.sql.gz (dump OLTP + DW, tao bang scripts/export-data.sh) DUOC commit de ca nhom
 # lay ve la co du lieu mau giong nhau (chi la du lieu demo, mat khau tai khoan deu Test@123).
+scripts/logs/
+
+# APK build tu EAS (scripts tai ve)
+dist-apk/
