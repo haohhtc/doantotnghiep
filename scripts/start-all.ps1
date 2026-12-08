@@ -98,30 +98,69 @@ Write-Host "`n== Cho cac service khoi dong (Backend ~1-2 phut) ==" -ForegroundCo
 foreach ($s in $ai) { Wait-Port $s.port $s.name 90 | Out-Null }
 Wait-Port 8000 'API Gateway' 150 | Out-Null
 Wait-Port 5173 'Frontend' 90 | Out-Null
-$backendOk = Wait-Port 8080 'Backend' 240
+Wait-Port 8080 'Backend' 240 | Out-Null
+
+function Test-TenantApi($baseUrl) {
+    try {
+        $result = Invoke-RestMethod -Uri "$baseUrl/api/tenants" -TimeoutSec 5 -ErrorAction Stop
+        return ($result.success -eq $true -and [bool]($result.data | Where-Object { $_.code }))
+    } catch {
+        return $false
+    }
+}
+
+function Get-TunnelUrl($path) {
+    if (Test-Path $path) {
+        $match = Select-String -LiteralPath $path -Pattern 'https://[a-z0-9-]+\.trycloudflare\.com' |
+            Select-Object -Last 1
+        if ($match) { return $match.Matches[0].Value }
+    }
+}
+
+$localUrl = 'http://localhost:5173'
+$localReady = $false
+for ($i = 0; $i -lt 10; $i++) {
+    if (Test-TenantApi $localUrl) {
+        $localReady = $true
+        break
+    }
+    Start-Sleep -Seconds 3
+}
+if (-not $localReady) {
+    Write-Host "   !! $localUrl/api/tenants chua san sang - kiem tra Frontend, API Gateway va Backend" -ForegroundColor Red
+    exit 1
+}
 
 Write-Host "`n== 6. Cloudflare Tunnel ==" -ForegroundColor Cyan
 $tunnelLog = Join-Path $logDir 'cloudflared.log'
 $running = Get-Process cloudflared -ErrorAction SilentlyContinue
-$hasLink = (Test-Path $tunnelLog) -and (Select-String -Path $tunnelLog -Pattern 'trycloudflare\.com' -Quiet)
-if ($running -and $hasLink) {
-    Write-Host "   -- cloudflared dang chay san, dung lai link cu" -ForegroundColor DarkGray
+$tunnel = Get-TunnelUrl $tunnelLog
+if ($running -and $tunnel -and (Test-TenantApi $tunnel)) {
+    Write-Host "   -- API qua tunnel cu dang hoat dong, dung lai link" -ForegroundColor DarkGray
 } else {
-    # Dang chay nhung khong phai do script nay bat (khong biet link) -> bat lai de lay link moi.
-    if ($running) { $running | Stop-Process -Force; Start-Sleep -Seconds 2 }
-    if (Test-Path $tunnelLog) { Remove-Item $tunnelLog -Force }
-    Start-Process cloudflared -ArgumentList @('tunnel', '--url', 'http://localhost:5173', '--no-autoupdate') `
+    Write-Host "   -- Tao tunnel moi va cho API san sang" -ForegroundColor DarkGray
+    if ($running) {
+        $running | Stop-Process -Force
+        $running | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue
+    }
+    Start-Process cloudflared -ArgumentList @('tunnel', '--url', $localUrl, '--no-autoupdate') `
         -RedirectStandardError $tunnelLog -RedirectStandardOutput (Join-Path $logDir 'cloudflared.out.log') -WindowStyle Hidden
-}
-$tunnel = $null
-for ($i = 0; $i -lt 30 -and -not $tunnel; $i++) {
-    Start-Sleep -Seconds 2
-    if (Test-Path $tunnelLog) {
-        $m = Select-String -Path $tunnelLog -Pattern 'https://[a-z0-9-]+\.trycloudflare\.com' | Select-Object -Last 1
-        if ($m) { $tunnel = $m.Matches[0].Value }
+
+    $tunnel = $null
+    $deadline = (Get-Date).AddSeconds(60)
+    while ((Get-Date) -lt $deadline) {
+        $candidate = Get-TunnelUrl $tunnelLog
+        if ($candidate -and (Test-TenantApi $candidate)) {
+            $tunnel = $candidate
+            break
+        }
+        Start-Sleep -Seconds 2
+    }
+    if (-not $tunnel) {
+        Write-Host "   !! API qua tunnel moi chua san sang - xem $tunnelLog" -ForegroundColor Red
+        exit 1
     }
 }
-if (-not $tunnel) { Write-Host "   !! Khong lay duoc link tunnel - xem $tunnelLog" -ForegroundColor Red; exit 1 }
 Write-Host "   OK Tunnel: $tunnel" -ForegroundColor Green
 
 Write-Host "`n== 7. Cap nhat link Vercel ==" -ForegroundColor Cyan
@@ -132,7 +171,6 @@ $last = if (Test-Path $lastFile) { (Get-Content $lastFile -Raw).Trim() } else { 
 if ($last -eq $tunnel) {
     Write-Host "   -- Vercel da tro dung link nay tu lan truoc, bo qua" -ForegroundColor DarkGray
 } else {
-    if (-not $backendOk) { Write-Host "   (Backend chua len - van deploy, Vercel se dung duoc khi Backend chay xong)" -ForegroundColor Yellow }
     $api = "$tunnel/api"
     $envArgs = @()
     foreach ($k in 'VITE_API_BASE_URL', 'VITE_REPORTS_API_URL', 'VITE_REPORTS_URL', 'VITE_FORECASTING_API_URL',
@@ -140,10 +178,16 @@ if ($last -eq $tunnel) {
         $envArgs += @('--build-env', "$k=$api")
     }
     Push-Location (Join-Path $root 'frontend')
-    & npx --yes vercel deploy --prod --yes @envArgs
-    if ($LASTEXITCODE -eq 0) { Set-Content -Path $lastFile -Value $tunnel -Encoding ascii }
-    else { Write-Host "   !! Deploy Vercel loi - kiem tra mang / dang nhap: npx vercel login" -ForegroundColor Red }
-    Pop-Location
+    try {
+        & npx --yes vercel deploy --prod --yes @envArgs
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "   !! Deploy Vercel loi - kiem tra mang / dang nhap: npx vercel login" -ForegroundColor Red
+            exit 1
+        }
+        Set-Content -Path $lastFile -Value $tunnel -Encoding ascii
+    } finally {
+        Pop-Location
+    }
 }
 
 Write-Host "`n================ XONG ================" -ForegroundColor Green
