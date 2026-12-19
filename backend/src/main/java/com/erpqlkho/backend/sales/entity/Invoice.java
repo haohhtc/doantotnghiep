@@ -10,6 +10,7 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.OneToMany;
 import jakarta.persistence.OrderBy;
 import jakarta.persistence.Table;
+import jakarta.persistence.Transient;
 import lombok.Getter;
 import lombok.Setter;
 
@@ -55,6 +56,9 @@ public class Invoice {
     // xem InvoiceService.cancel(). Hoa don van giu lai ban ghi (khong xoa) de giu lich su.
     @Column(nullable = false, length = 20)
     private String status = "ACTIVE";
+
+    @Transient
+    private boolean returnRecorded;
 
     @Column(name = "subtotal_amount", nullable = false, precision = 18, scale = 2)
     private BigDecimal subtotalAmount;

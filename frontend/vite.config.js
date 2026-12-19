@@ -28,11 +28,32 @@ const DIRECT_PROXY = {
   '/ws': { target: 'http://localhost:8080', changeOrigin: true, ws: true },
 };
 
+// Khi build (Vercel) sinh them dist/runtime-config.json = link backend dang dung (tunnel) - APK
+// mobile doc file nay luc mo app de biet goi API vao dau (xem mobile/src/api/client.js).
+const runtimeConfig = {
+  name: 'runtime-config',
+  apply: 'build',
+  generateBundle() {
+    const api = process.env.VITE_API_BASE_URL;
+    if (!api || !/^https?:\/\//.test(api)) return;
+    this.emitFile({
+      type: 'asset',
+      fileName: 'runtime-config.json',
+      source: JSON.stringify({ apiBaseUrl: api.replace(/\/api\/?$/, '') }),
+    });
+  },
+};
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), runtimeConfig],
   server: {
     port: 5173,
     allowedHosts: ['.trycloudflare.com'],
+    // Tat CORS rieng cua Vite: mac dinh Vite tu tra loi preflight OPTIONS (chi cho origin localhost)
+    // ma KHONG chuyen sang proxy -> Web dat tren Vercel (https://*.vercel.app) goi API qua tunnel bi
+    // trinh duyet chan ngay buoc preflight. Tat di thi OPTIONS di thang toi Gateway/Backend - noi da
+    // cau hinh CORS dung (CORS_ALLOWED_ORIGINS co *.vercel.app).
+    cors: false,
     proxy: GATEWAY === 'off' ? DIRECT_PROXY : GATEWAY_PROXY,
   },
   // sockjs-client (dung cho Realtime WebSocket - xem pages/inventory/Inventories/index.jsx) doc

@@ -12,92 +12,82 @@ const ACTION_LABELS = {
   convert: 'Chuyển thành phiếu nhập',
 };
 
-// Modal "Phân quyền" chi tiết (trang x hành động) - đặt cạnh nút "Sửa" ở trang Người dùng. Lấy
-// danh mục quyền từ Backend (GET /api/permissions/catalog, nguồn duy nhất - xem PermissionCatalog.
-// java) rồi vẽ cây 2 cột giống ảnh mẫu OMS: trái = Permission Group kèm số lượng, phải = Select
-// all + cây checkbox Trang > Hành động (Tree tự lo quan hệ cha-con). ADMIN luôn có toàn bộ quyền
-// tự động (Backend không đọc cột permissions của ADMIN) nên modal cho ADMIN chỉ xem, không sửa.
-export default function PermissionsModal({ open, user, onClose, onSaved }) {
+function parseCodes(csv) {
+  return (csv || '').split(',').map((code) => code.trim()).filter(Boolean);
+}
+
+export default function PermissionsModal({ user, role, onClose, onSaved }) {
   const [catalog, setCatalog] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [activeGroup, setActiveGroup] = useState(null);
-  const [checkedCodes, setCheckedCodes] = useState([]);
+  const [extraCodes, setExtraCodes] = useState(() => parseCodes((role || user).permissions));
 
-  const isAdmin = user?.role?.code === 'ADMIN';
+  const isAdmin = (role || user?.role)?.code === 'ADMIN';
+  const inherited = new Set(parseCodes(user?.role?.permissions));
 
   useEffect(() => {
-    if (!open) return;
-    setLoading(true);
-    axiosClient
-      .get('/permissions/catalog')
+    let cancelled = false;
+    axiosClient.get('/permissions/catalog')
       .then(({ data }) => {
+        if (cancelled) return;
         setCatalog(data.data);
         setActiveGroup(data.data[0]?.code || null);
       })
-      .catch((err) => message.error(err.response?.data?.message || 'Không tải được danh mục quyền'))
-      .finally(() => setLoading(false));
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    if (isAdmin) {
-      // ADMIN luon duoc toan bo - hien du de nguoi dung thay, khong doc tu cot permissions (rong).
-      setCheckedCodes(catalog.flatMap((g) => g.pages.flatMap((p) => p.actions.map((a) => `${p.code}:${a}`))));
-    } else {
-      setCheckedCodes((user?.permissions || '').split(',').map((s) => s.trim()).filter(Boolean));
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, user, catalog]);
+      .catch((err) => {
+        if (!cancelled) message.error(err.response?.data?.message || 'Không tải được danh mục quyền');
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, []);
 
   const allCodes = useMemo(
     () => catalog.flatMap((g) => g.pages.flatMap((p) => p.actions.map((a) => `${p.code}:${a}`))),
     [catalog]
   );
-  const grantAllChecked = allCodes.length > 0 && allCodes.every((c) => checkedCodes.includes(c));
+  const checked = new Set(isAdmin ? allCodes : [...inherited, ...extraCodes]);
+  const editableCodes = (codes) => codes.filter((code) => !inherited.has(code));
+  const grantAllChecked = allCodes.length > 0 && allCodes.every((code) => checked.has(code));
 
-  function handleGrantAll(checked) {
-    setCheckedCodes(checked ? allCodes : []);
+  function toggleCodes(codes, selected) {
+    const editable = new Set(editableCodes(codes));
+    setExtraCodes((previous) => {
+      const remaining = previous.filter((code) => !editable.has(code));
+      return selected ? [...remaining, ...editable] : remaining;
+    });
   }
 
   const currentGroup = catalog.find((g) => g.code === activeGroup);
   const groupCodes = currentGroup ? currentGroup.pages.flatMap((p) => p.actions.map((a) => `${p.code}:${a}`)) : [];
-  const groupAllChecked = groupCodes.length > 0 && groupCodes.every((c) => checkedCodes.includes(c));
-  const groupSomeChecked = groupCodes.some((c) => checkedCodes.includes(c));
+  const groupAllChecked = groupCodes.length > 0 && groupCodes.every((code) => checked.has(code));
+  const groupSomeChecked = groupCodes.some((code) => checked.has(code));
+  const checkedKeys = { checked: groupCodes.filter((code) => checked.has(code)), halfChecked: [] };
 
-  function handleGroupSelectAll(checked) {
-    setCheckedCodes((prev) => {
-      const withoutGroup = prev.filter((c) => !groupCodes.includes(c));
-      return checked ? [...withoutGroup, ...groupCodes] : withoutGroup;
+  const treeData = (currentGroup?.pages || []).map((page) => {
+    const children = page.actions.map((action) => {
+      const key = `${page.code}:${action}`;
+      return { key, title: ACTION_LABELS[action] || action, disableCheckbox: inherited.has(key) };
     });
-  }
-
-  const treeData = currentGroup
-    ? currentGroup.pages.map((p) => ({
-        key: p.code,
-        title: p.label,
-        children: p.actions.map((a) => ({
-          key: `${p.code}:${a}`,
-          title: ACTION_LABELS[a] || a,
-        })),
-      }))
-    : [];
-
-  function handleTreeCheck(checkedKeysValue) {
-    // Tree tra ve ca key cua trang (cha, vd "sales_order") lan key hanh dong (con, "sales_order:view")
-    // khi checkStrictly=false - chi luu lai cac key THAT la ma quyen (co dau ":"), key cha chi
-    // dung de hien thi indeterminate, khong phai 1 ma quyen that.
-    const leafKeysInGroup = checkedKeysValue.filter((k) => k.includes(':'));
-    setCheckedCodes((prev) => {
-      const withoutGroup = prev.filter((c) => !groupCodes.includes(c));
-      return [...withoutGroup, ...leafKeysInGroup];
-    });
-  }
+    if (children.every(({ key }) => checked.has(key))) {
+      checkedKeys.checked.push(page.code);
+    } else if (children.some(({ key }) => checked.has(key))) {
+      checkedKeys.halfChecked.push(page.code);
+    }
+    return {
+      key: page.code,
+      title: page.label,
+      disableCheckbox: children.every(({ disableCheckbox }) => disableCheckbox),
+      children,
+    };
+  });
 
   function handleSave() {
     setSaving(true);
     axiosClient
-      .put(`/users/${user.id}/permissions`, checkedCodes)
+      .put(role ? `/roles/${role.id}/permissions` : `/users/${user.id}/permissions`,
+        editableCodes(extraCodes).filter((code) => allCodes.includes(code)))
       .then(() => {
         message.success('Đã cập nhật phân quyền');
         onSaved?.();
@@ -109,13 +99,14 @@ export default function PermissionsModal({ open, user, onClose, onSaved }) {
 
   return (
     <Modal
-      title={`Phân quyền - ${user?.username || ''}`}
-      open={open}
+      title={`Phân quyền - ${role?.name || user?.username}`}
+      open
       onCancel={onClose}
       onOk={isAdmin ? onClose : handleSave}
       okText={isAdmin ? 'Đóng' : 'Lưu'}
       cancelButtonProps={isAdmin ? { style: { display: 'none' } } : undefined}
       confirmLoading={saving}
+      okButtonProps={{ disabled: !isAdmin && allCodes.length === 0 }}
       width={720}
       destroyOnHidden
     >
@@ -128,7 +119,12 @@ export default function PermissionsModal({ open, user, onClose, onSaved }) {
               Quản trị viên luôn có toàn bộ quyền - chỉ xem, không sửa được ở đây.
             </Text>
           )}
-          <Checkbox checked={grantAllChecked} disabled={isAdmin} onChange={(e) => handleGrantAll(e.target.checked)} style={{ marginBottom: 12 }}>
+          {!isAdmin && inherited.size > 0 && (
+            <Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
+              Các ô đã khóa là quyền kế thừa từ vai trò {user.role.name}.
+            </Text>
+          )}
+          <Checkbox checked={grantAllChecked} disabled={isAdmin || editableCodes(allCodes).length === 0} onChange={(e) => toggleCodes(allCodes, e.target.checked)} style={{ marginBottom: 12 }}>
             Cấp tất cả quyền
           </Checkbox>
           <div style={{ display: 'flex', gap: 16, border: '1px solid #f0f0f0', borderRadius: 4 }}>
@@ -158,8 +154,8 @@ export default function PermissionsModal({ open, user, onClose, onSaved }) {
               <Checkbox
                 checked={groupAllChecked}
                 indeterminate={!groupAllChecked && groupSomeChecked}
-                disabled={isAdmin}
-                onChange={(e) => handleGroupSelectAll(e.target.checked)}
+                disabled={isAdmin || editableCodes(groupCodes).length === 0}
+                onChange={(e) => toggleCodes(groupCodes, e.target.checked)}
                 style={{ marginBottom: 8 }}
               >
                 Chọn tất cả
@@ -168,8 +164,12 @@ export default function PermissionsModal({ open, user, onClose, onSaved }) {
                 checkable
                 disabled={isAdmin}
                 treeData={treeData}
-                checkedKeys={checkedCodes.filter((c) => groupCodes.includes(c))}
-                onCheck={handleTreeCheck}
+                checkStrictly
+                checkedKeys={checkedKeys}
+                onCheck={(_, { node }) => {
+                  const codes = node.children?.map(({ key }) => key) || [node.key];
+                  toggleCodes(codes, !codes.every((code) => checked.has(code)));
+                }}
                 defaultExpandAll
               />
             </div>

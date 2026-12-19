@@ -10,15 +10,16 @@ import { useBranch } from '../../../contexts/BranchContext';
 
 const { Title, Text } = Typography;
 
-function statusTag(status) {
-  if (status === 'CLOSED') return <Tag color="green">Đã giao (đã xuất kho)</Tag>;
-  if (status === 'CANCELLED') return <Tag color="red">Đã hủy</Tag>;
-  return <Tag color="gold">Chờ giao</Tag>;
+function statusTag(order) {
+  if (order.status === 'CLOSED') return <Tag color="green">Đã giao</Tag>;
+  if (order.status === 'CANCELLED') return <Tag color="red">Đã hủy</Tag>;
+  const stockIssued = order.sourceStockIssued || !!order.vanWarehouse;
+  return <Tag color="gold">{stockIssued ? 'Chờ giao (Đã xuất kho)' : 'Chờ giao'}</Tag>;
 }
 
 const STATUS_FILTER_OPTIONS = [
   { value: 'DRAFT', label: 'Chờ giao' },
-  { value: 'CLOSED', label: 'Đã giao (đã xuất kho)' },
+  { value: 'CLOSED', label: 'Đã giao' },
   { value: 'CANCELLED', label: 'Đã hủy' },
 ];
 
@@ -140,7 +141,7 @@ export default function DeliveryOrderPage() {
   );
   // Chi con DRAFT moi sua that duoc - cac trang thai khac (CLOSED/CANCELLED) mo CUNG 1 modal nay
   // nhung o che do chi xem, giong het pattern Don hang ban (xem pages/sales/SalesOrder/index.jsx).
-  const isReadOnly = (!!editingOrder && editingOrder.status !== 'DRAFT') || !hasPermission('delivery_order:edit');
+  const isReadOnly = (!!editingOrder && (editingOrder.status !== 'DRAFT' || editingOrder.sourceStockIssued || !!editingOrder.vanWarehouse)) || !hasPermission('delivery_order:edit');
 
   function optionLabel(options, id) {
     return options.find((o) => o.value === id)?.label || '';
@@ -419,14 +420,13 @@ export default function DeliveryOrderPage() {
       .catch((err) => message.error(err.response?.data?.message || 'Xóa thất bại'));
   }
 
-  // Huy dot giao hang nay (V49: khong con dung gi den Don hang ban, don co the con cac dot giao
-  // khac). Neu dang CLOSED thi backend se tu dao lai kho (Van giam, Main cong lai) truoc khi huy.
-  // Bi chan neu CHINH dot giao nay da co Hoa don dang hieu luc.
   function handleCancel(record) {
     axiosClient
       .post(`/delivery-orders/${record.id}/cancel`)
-      .then(() => {
-        message.success('Đã hủy đợt giao hàng này - số lượng đã trở lại "còn lại chưa giao" của đơn hàng');
+      .then(({ data }) => {
+        message.success(data.data.salesOrder?.status === 'PENDING'
+          ? 'Đã hủy đơn giao. Đơn bán đã trở về "Chờ xác nhận".'
+          : 'Đã hủy đợt giao hàng.');
         refreshAfterMutation();
       })
       .catch((err) => message.error(err.response?.data?.message || 'Hủy thất bại'));
@@ -439,7 +439,7 @@ export default function DeliveryOrderPage() {
     axiosClient
       .post(`/delivery-orders/${record.id}/confirm`)
       .then(() => {
-        message.success('Đã xác nhận giao hàng - hàng đã chuyển sang Kho xe tải');
+        message.success('Đã xác nhận giao hàng');
         refreshAfterMutation();
       })
       .catch((err) => message.error(err.response?.data?.message || 'Xác nhận thất bại'))
@@ -477,18 +477,20 @@ export default function DeliveryOrderPage() {
     { title: 'Khách hàng', key: 'customer', render: (_, r) => r.salesOrder?.customer?.name },
     { title: 'Loại đơn', key: 'orderType', render: (_, r) => orderTypeTag(r.salesOrder?.orderType) },
     { title: 'Kho xuất', key: 'warehouse', render: (_, r) => r.warehouse?.name },
-    { title: 'Trạng thái', dataIndex: 'status', key: 'status', render: (status) => statusTag(status) },
+    { title: 'Trạng thái', dataIndex: 'status', key: 'status', render: (_, order) => statusTag(order) },
     {
       title: 'Thao tác',
       key: 'actions',
       render: (_, record) => {
         const isDraft = record.status === 'DRAFT';
+        const stockIssued = record.sourceStockIssued || !!record.vanWarehouse;
+        const canDelete = isDraft && !stockIssued;
         return (
           <Space>
             {isDraft && hasPermission('delivery_order:confirm') && (
               <Popconfirm
                 title="Xác nhận đã giao hàng này?"
-                description="Hàng chuyển từ Kho chính sang Kho xe tải của chi nhánh (Kho chính giảm, Kho xe tải tăng) đúng số lượng khai báo, không thể sửa/hủy. Tồn thực tế chỉ giảm hẳn khi xuất hóa đơn."
+                description={stockIssued ? "Xác nhận đơn đã giao cho khách hàng." : "Xác nhận giao hàng và trừ số lượng đã giao tại kho xuất."}
                 onConfirm={() => handleConfirm(record)}
               >
                 <Button icon={<CheckOutlined />} type="primary" ghost loading={confirmingId === record.id} />
@@ -502,17 +504,17 @@ export default function DeliveryOrderPage() {
                 trong CUNG modal nay (xem isReadOnly). */}
             {hasPermission('delivery_order:view') && <Button icon={<EditOutlined />} onClick={() => openEditModal(record)} />}
             {hasPermission('delivery_order:delete') && (
-              <Popconfirm title="Xóa đơn giao hàng này?" disabled={!isDraft} onConfirm={() => handleDelete(record)}>
-                <Button icon={<DeleteOutlined />} danger disabled={!isDraft} />
+              <Popconfirm title="Xóa đơn giao hàng này?" disabled={!canDelete} onConfirm={() => handleDelete(record)}>
+                <Button icon={<DeleteOutlined />} danger disabled={!canDelete} />
               </Popconfirm>
             )}
             {hasPermission('delivery_order:cancel') && (
               <Popconfirm
                 title="Hủy đợt giao hàng này?"
                 description={
-                  record.status === 'CLOSED'
-                    ? 'Sẽ đảo lại kho (Kho xe tải giảm, Kho chính cộng lại). Số lượng đợt này quay lại "còn lại chưa giao" của đơn hàng.'
-                    : 'Số lượng đợt này quay lại "còn lại chưa giao" của đơn hàng.'
+                  record.sourceStockIssued || (record.vanWarehouse && record.warehouse?.id !== record.vanWarehouse.id)
+                    ? 'Hàng sẽ được chuyển về kho xuất. Đơn bán trở về “Chờ xác nhận” sau khi hủy đợt giao cuối cùng.'
+                    : 'Đơn bán trở về “Chờ xác nhận” sau khi hủy đợt giao cuối cùng.'
                 }
                 disabled={record.status === 'CANCELLED'}
                 onConfirm={() => handleCancel(record)}
@@ -711,7 +713,7 @@ export default function DeliveryOrderPage() {
               <>
                 <Col span={8}>
                   <Form.Item label="Trạng thái">
-                    <div>{statusTag(editingOrder.status)}</div>
+                    <div>{statusTag(editingOrder)}</div>
                   </Form.Item>
                 </Col>
                 <Col span={8}>

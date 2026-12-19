@@ -4,6 +4,8 @@ import com.erpqlkho.backend.category.product.entity.Product;
 import com.erpqlkho.backend.category.product.repository.ProductRepository;
 import com.erpqlkho.backend.category.supplier.entity.Supplier;
 import com.erpqlkho.backend.category.supplier.repository.SupplierRepository;
+import com.erpqlkho.backend.category.uom.entity.Uom;
+import com.erpqlkho.backend.category.uomgroup.service.UomConversionService;
 import com.erpqlkho.backend.category.warehouse.entity.Warehouse;
 import com.erpqlkho.backend.category.warehouse.repository.WarehouseRepository;
 import com.erpqlkho.backend.common.exception.ApiException;
@@ -41,6 +43,7 @@ public class PurchaseRequestService {
     private final SupplierRepository supplierRepository;
     private final WarehouseRepository warehouseRepository;
     private final ProductRepository productRepository;
+    private final UomConversionService uomConversionService;
     private final UserRepository userRepository;
     private final NumberingConfigService numberingConfigService;
 
@@ -111,6 +114,8 @@ public class PurchaseRequestService {
             detail.setGoodsReceipt(receipt);
             detail.setProduct(item.getProduct());
             detail.setQuantity(item.getQuantity());
+            detail.setUom(item.getUom());
+            detail.setBaseQuantity(item.getBaseQuantity() != null ? item.getBaseQuantity() : item.getQuantity());
             // Gia sau chiet khau, truoc thue (don vi/1 dong) - Goods Receipt khong tach rieng chiet khau.
             BigDecimal effectiveUnitPrice = item.getQuantity().signum() == 0
                     ? item.getUnitPrice()
@@ -162,7 +167,10 @@ public class PurchaseRequestService {
             PurchaseRequestItem item = new PurchaseRequestItem();
             item.setPurchaseRequest(request);
             item.setProduct(product);
+            Uom uom = uomConversionService.findUom(detailDto.getUomId());
             item.setQuantity(quantity);
+            item.setUom(uom);
+            item.setBaseQuantity(uomConversionService.toBase(product, uom, quantity));
             item.setUnitPrice(unitPrice);
             item.setDiscountPercent(discountPercent);
             item.setDiscountAmount(discountAmount);

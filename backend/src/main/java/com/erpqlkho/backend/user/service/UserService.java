@@ -1,5 +1,6 @@
 package com.erpqlkho.backend.user.service;
 
+import com.erpqlkho.backend.auth.security.PermissionGrants;
 import com.erpqlkho.backend.category.branch.entity.Branch;
 import com.erpqlkho.backend.category.branch.repository.BranchRepository;
 import com.erpqlkho.backend.category.employeeposition.entity.EmployeePosition;
@@ -55,12 +56,6 @@ public class UserService {
         user.setPosition(findPosition(dto.getPositionId()));
         user.setSalesmanType(findSalesmanType(dto.getSalesmanTypeId()));
         user.setBranches(findBranches(dto.getBranchIds()));
-        // Mac dinh user MOI duoc cap dung bo quyen theo pham vi cong viec cua Role da chon (xem
-        // PermissionCatalog.defaultCodesForRole) - ADMIN tra ve rong vi luon tu dong du (khong doc
-        // cot nay). Nguoi quan tri sau do tu tich/bo them tung quyen rieng cho dung nguoi nay qua
-        // modal "Phan quyen" o Users/index.jsx neu can ngoai pham vi mac dinh.
-        user.setPermissions(com.erpqlkho.backend.auth.security.PermissionCatalog.defaultCodesForRole(role.getCode()));
-
         return userRepository.save(user);
     }
 
@@ -94,21 +89,21 @@ public class UserService {
         userRepository.save(user);
     }
 
-    // Luu danh sach quyen chi tiet (xem PermissionCatalog.java) - chan luu neu ma la khong ton tai
-    // trong catalog (tranh go nham/du lieu rac anh huong GrantedAuthority luc dang nhap). ADMIN
-    // luon duoc toan bo quyen tu dong (xem CustomUserDetailsService) nen khong can/khong nen goi
-    // ham nay cho user ADMIN - Frontend tu khoa nut Luu trong truong hop do.
     @Transactional
     public User updatePermissions(Long id, List<String> codes) {
         User user = userRepository.findById(id)
                 .orElseThrow(() -> ApiException.notFound("Khong tim thay user id=" + id));
-        List<String> valid = com.erpqlkho.backend.auth.security.PermissionCatalog.allCodes();
-        for (String code : codes) {
-            if (!valid.contains(code)) {
-                throw ApiException.conflict("Ma quyen khong hop le: " + code);
-            }
+        if ("ADMIN".equals(user.getRole().getCode())) {
+            throw ApiException.conflict("Quyen cua quan tri vien duoc cap tu dong");
         }
-        user.setPermissions(String.join(",", codes));
+        var extras = PermissionGrants.validate(codes);
+        var inherited = PermissionGrants.parse(user.getRole().getPermissions());
+        // Giu cac quyen da cap rieng truoc khi vai tro co cung quyen.
+        var previousExtras = PermissionGrants.parse(user.getPermissions());
+        previousExtras.retainAll(inherited);
+        extras.removeAll(inherited);
+        extras.addAll(previousExtras);
+        user.setPermissions(String.join(",", extras));
         return userRepository.save(user);
     }
 

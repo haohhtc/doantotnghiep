@@ -3,6 +3,7 @@ package com.erpqlkho.backend.auth.service;
 import com.erpqlkho.backend.auth.dto.LoginRequest;
 import com.erpqlkho.backend.auth.dto.LoginResponse;
 import com.erpqlkho.backend.auth.security.JwtUtil;
+import com.erpqlkho.backend.auth.security.PermissionGrants;
 import com.erpqlkho.backend.common.exception.ApiException;
 import com.erpqlkho.backend.system.service.ActiveSessionService;
 import com.erpqlkho.backend.system.service.LoginLogService;
@@ -59,20 +60,8 @@ public class AuthService {
         List<LoginResponse.BranchSummary> branches = user.getBranches().stream()
                 .map(b -> new LoginResponse.BranchSummary(b.getId(), b.getCode(), b.getName()))
                 .toList();
-        List<String> permissions = resolvePermissions(user);
+        List<String> permissions = PermissionGrants.effective(user);
         return new LoginResponse(token, user.getUsername(), user.getFullName(), user.getRole().getCode(),
                 branchCode, branchName, branches, permissions, headOffice);
-    }
-
-    // ADMIN luon duoc toan bo quyen (khong doc cot user.permissions) - khop dung cach tinh
-    // GrantedAuthority o CustomUserDetailsService (PERM_ dung de Backend chan that, danh sach
-    // nay chi de Frontend an/hien nut cho dung UX, khong phai lop bao ve chinh).
-    private List<String> resolvePermissions(User user) {
-        if ("ADMIN".equals(user.getRole().getCode())) {
-            return com.erpqlkho.backend.auth.security.PermissionCatalog.allCodes();
-        }
-        String codes = user.getPermissions();
-        if (codes == null || codes.isBlank()) return List.of();
-        return java.util.Arrays.stream(codes.split(",")).map(String::trim).filter(s -> !s.isEmpty()).toList();
     }
 }

@@ -14,6 +14,7 @@ from pathlib import Path
 sys.path.append(str(Path(__file__).resolve().parent))
 
 import pandas as pd
+from sqlalchemy import text
 
 from config.db_config import get_oltp_engine, get_dw_engine, TENANTS, DEFAULT_TENANT
 from load.load_raw import load_all_raw
@@ -28,10 +29,23 @@ from load.load_dw import load_dimension, load_facts, upsert_snapshot, touch_last
 import validate
 
 
+def _ensure_fact_columns(dw):
+    """Cot base_quantity (so luong theo DVT goc) them sau - tu bo sung vao DW cu (dump cu/tenant moi)
+    de khong ai phai sua tay schema."""
+    with dw.begin() as conn:
+        has_col = conn.execute(text(
+            "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() "
+            "AND table_name = 'fact_sellout' AND column_name = 'base_quantity'")).scalar()
+        if not has_col:
+            conn.execute(text("ALTER TABLE fact_sellout ADD COLUMN base_quantity DECIMAL(18,3) NULL AFTER quantity"))
+            print("Da them cot fact_sellout.base_quantity")
+
+
 def run_tenant(tenant):
     oltp = get_oltp_engine(tenant)
     dw = get_dw_engine(tenant)
     print(f"\n######## TENANT {tenant}: WEB_{tenant} -> DWH_{tenant} ########")
+    _ensure_fact_columns(dw)
 
     print("== 0. Copy raw (OLTP -> raw_* trong DW, nguyen ban khong bien doi) ==")
     raw_counts = load_all_raw(oltp, dw)
@@ -53,6 +67,9 @@ def run_tenant(tenant):
             UNION ALL SELECT doc_date FROM raw_goods_receipt
         ) x
     """, dw)
+    if pd.isna(date_bounds["min_d"].iloc[0]):
+        print(f"[SKIP] {tenant} chua co don ban / phieu nhap nao - bo qua nap fact.")
+        return
     min_d = date_bounds["min_d"].iloc[0] - timedelta(days=30)
     max_d = max(date_bounds["max_d"].iloc[0], date.today()) + timedelta(days=30)
     load_dimension(dw, generate_dim_time(min_d, max_d), "dim_time")

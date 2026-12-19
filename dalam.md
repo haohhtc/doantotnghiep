@@ -1353,3 +1353,98 @@ Tất cả đã test qua API/WebSocket thật, build backend + bundle mobile đ�
 **Đã sửa**: thêm TTL 2 phút cho `groupCache` (giống `axiosClient.js` đã làm cho cache GET chung) - tự làm mới sau 2 phút thay vì giữ mãi mãi, không cần người dùng tự F5 lại trang. Dùng chung 1 file nên tự động áp dụng cho cả 4 trang đang gọi `fetchUomOptions()`: Đơn hàng bán, Yêu cầu bán hàng, Trả hàng khách, Phiếu nhập kho khác.
 
 **Cách xử lý ngay cho tv2** (không cần đợi deploy lại): F5 tải lại tab đang mở là đủ, cache chỉ nằm trong bộ nhớ JS của tab đó.
+
+## 🏗️ tv2 push kiến trúc Multi-tenant + Microservice (Eureka/Gateway) - thiết lập lại local dev (2026-12-05)
+
+**tv2 push 1 thay đổi rất lớn** (151 file, +8222/-764 dòng): tách hệ thống thành nhiều Công ty (tenant) dùng chung code - 3 mã **ORN** (Orion), **ACE** (Acecook), **BEL** (Bel), mỗi Công ty 1 bộ database vật lý riêng (`WEB_ORN`/`WEB_ACE`/`WEB_BEL`). Thêm `discovery-server` (Eureka, cổng 8761) + `api-gateway` (cổng 8000) chuẩn bị cho deploy thật lên Oracle Cloud (`deploy/docker-compose.prod.yml`) - cục bộ (local dev) KHÔNG cần 2 cái này, Backend tự chạy binh thường, chỉ log cảnh báo nếu Eureka chưa bật.
+
+**Phải làm lại môi trường local để chạy được**:
+1. Backend đổi hẳn sang multi-tenant: `spring.flyway.enabled=false`, thay bằng vòng lặp tự migrate TỪNG database tenant lúc khởi động (`TenantDataSourceConfig`) - **nếu thiếu 1 trong 3 database `WEB_ORN/WEB_ACE/WEB_BEL` thì Backend không khởi động được** (báo lỗi ngay, không tự tạo database).
+2. Đã tạo `WEB_ORN` = bản sao TOÀN BỘ dữ liệu cũ (`erp_qlkho_oltp`, giữ nguyên không xóa bản gốc) - coi `WEB_ORN` là "Orion", công ty chính đang test từ trước giờ. `WEB_ACE`/`WEB_BEL` tạo mới bằng script có sẵn `scripts/provision-tenant.sh` (chỉ chép cấu trúc + dữ liệu dùng chung như Tài khoản/Chi nhánh/Khách hàng..., KHÔNG chép Sản phẩm/Tồn kho/Đơn hàng - 2 công ty này tự vận hành độc lập từ đầu).
+3. Phát hiện thêm 1 lỗi phải sửa: user MySQL `erp_user` ban đầu KHÔNG có quyền trên 3 database mới - phải `GRANT ALL ON WEB_%.*` theo đúng pattern tv2 đã viết sẵn ở `deploy/mysql-init/oltp-grants.sql`.
+4. Backend sau khi sửa quyền: khởi động sạch, tự migrate cả 3 tenant lên V66 (mới nhất) thành công.
+
+**Lưu ý QUAN TRỌNG về tài khoản**: migration mới `V65` đổi **MẬT KHẨU TẤT CẢ tài khoản** thành `Test@123` (comment ghi rõ theo yêu cầu người dùng ngày 2026-12-05) và đổi tên `manager` → **`adminHO`**. Mật khẩu demo cũ (`admin123`) không còn dùng được. Thêm mô hình quản trị 2 cấp: `adminHO` (ADMIN, xem hết mọi Chi nhánh) và `adminNPP_<mã chi nhánh>` (role mới `NPP_ADMIN`, chỉ 1 Chi nhánh) - tự sinh 3 tài khoản `adminNPP_CN-HCM`/`adminNPP_CN-HN`/`adminNPP_CN_DN` cho 3 chi nhánh hiện có.
+
+## 🔒 Nhân viên trên App chỉ được TẠO đơn Pre-order, Sửa/Xóa/Xác nhận phải làm trên Web (2026-12-05)
+
+**Yêu cầu**: NVBH dùng App chỉ có quyền đặt hàng (tạo đơn Pre-order) - sau đó phải đợi phía Web xác nhận/sửa/xóa, không được tự làm trên App (trước đó màn "Chi tiết đơn" Pre-order trên App vẫn hiện đủ 3 nút Sửa đơn/Xóa đơn/Xác nhận khi đơn còn "Chờ xác nhận").
+
+**Đã sửa (backend, chặn THẬT chứ không chỉ ẩn nút)**: `SalesOrderService` thêm `requireWebForPreOrder()` - áp dụng cho `update()`/`delete()`/`confirm()`: nếu đơn là `PRE_ORDER` VÀ request đến từ App (`TenantContext.getSource() == APP`, do `TenantRoutingFilter` đọc header `X-Client: APP` mà tv2 vừa thêm) thì từ chối thẳng, dù ai đó cố gọi thẳng API cũng không lách được. Đơn Van-Sales (`STANDARD`) không cần chặn thêm vì đã tự động CONFIRMED ngay lúc tạo (tính năng mới của tv2) nên `requirePending()` sẵn có đã tự chặn sửa/xóa lại.
+
+**Phía mobile**: tv2 đã tự làm song song gần như cùng lúc (commit `6041401` "bo nut Sua/Xoa/Xac nhan o chi tiet don Pre-order va Van Sale") - bỏ hẳn 3 nút ở CẢ `preorder/[id].js` lẫn `vansale/[id].js`. Đã kéo về dùng bản của tv2 (bỏ bản mình tự sửa trùng ý để tránh conflict), chỉ bổ sung thêm: xóa luôn 2 file giờ không còn ai trỏ tới (`preorder/edit.js`, `vansale/edit.js` - dead code do nút "Sửa đơn" dẫn tới đã bị gỡ).
+
+**Đã test qua API thật**: tạo 1 đơn Pre-order test, gọi `/confirm` và `/{id}` (DELETE) kèm header `X-Client: APP` → đều bị từ chối đúng thông báo; gọi lại KHÔNG kèm header (= Web) → thành công bình thường. Đã dọn đơn test sau khi xác nhận. Build backend + frontend đều sạch.
+
+**Lưu ý**: trong lúc làm, tv2 còn push thêm 1 đợt (build APK qua EAS, deploy Web lên Vercel, script `start-all`/`stop-all` bật/tắt toàn bộ hệ thống 1 lần bấm) - không liên quan trực tiếp phần đang làm, chỉ ghi nhận đã kéo về đầy đủ, không conflict gì thêm.
+
+## 🔔 Thêm thông báo cho App khi Web xác nhận đơn Pre-order (2026-12-05)
+
+**Người dùng hỏi**: sau khi Web xác nhận đơn Pre-order, NVBH có nhận được thông báo trên App không? Kiểm tra thấy `SalesOrderService.confirm()` (tv2 thêm) đã bắn sự kiện `ORDER_CONFIRMED` qua WebSocket, nhưng `NotificationContext.js` bên App chỉ đang lắng nghe 4 loại sự kiện của Ứng/Trả hàng - chưa xử lý `ORDER_CONFIRMED` nên chưa có thông báo nào cả.
+
+**Đã sửa**: `NotificationContext.js` thêm nhóm `ORDER_EVENTS = ['ORDER_CONFIRMED']` vào danh sách lắng nghe, hiện thông báo "Đơn hàng đã được xác nhận" kèm số đơn - cùng cơ chế banner hệ thống + cập nhật `lastInventoryEvent` (để màn hình đang mở tự tải lại) y hệt Ứng/Trả hàng đã có.
+
+**Xác nhận đường đi dữ liệu đúng**: lúc đầu lo App tạo đơn Pre-order không gửi kèm `salesmanId` (NVBH nào) thì thông báo sẽ không biết gửi cho ai - kiểm tra lại `SalesOrderService.applyDto()` thấy Backend đã tự suy ra đúng NVBH từ Tuyến bán hàng gán cho Khách hàng (`customerService.findRouteInfo()`) nếu client không gửi kèm - không cần sửa gì thêm, đường đi dữ liệu đã đúng sẵn.
+
+## 📍 "Khách hàng hôm nay" theo Tuyến + Tuần + nút "Kết thúc ghé thăm" thật (2026-12-05)
+
+**Yêu cầu**: NVBH đăng nhập chỉ thấy Khách hàng thuộc đúng Tuyến mình đang được gán, VÀ đúng lịch ghé thăm (Thứ + Tuần cụ thể trong năm) của tuần hiện tại - sai Tuyến hoặc sai lịch thì không hiện. Bấm "Kết thúc ghé thăm" (màn `customers/visit.js`) thì khách đó ẩn luôn trong ngày.
+
+**Phát hiện quan trọng**: dữ liệu lịch ghé thăm (Thứ trong tuần + các Tuần cụ thể trong năm - `RouteMasterOutlet.monday..sunday` + `visit_weeks`, migration V40 từ trước) **đã có sẵn và đầy đủ cho cả 500 khách hàng** - đang được dùng để hiện tag "Đúng tuyến/Trái tuyến" (cảnh báo nhẹ) lúc tạo Đơn hàng, nhưng CHƯA từng dùng để lọc/ẩn khách hàng ở đâu cả. Nút "Kết thúc ghé thăm" ở `customers/visit.js` cũng đã có sẵn giao diện (yêu cầu tv2 từ trước) nhưng chỉ là `router.back()` thuần - comment ghi rõ "chưa cần lưu ngày giờ ghé thăm ở v1 này" - khớp đúng với việc người dùng nhớ "lúc trước có làm" nhưng chưa xong.
+
+**Đã làm (backend)**:
+- Entity mới `RouteVisitLog` (migration V67) - ghi nhận "NVBH X đã kết thúc ghé thăm Khách hàng Y vào ngày Z" (unique 3 cột, bấm lại trong ngày không lỗi, coi như đã ghi).
+- `RouteVisibilityService.visibleCustomerIdsForCurrentUser()` - chỉ áp dụng cho Nhân viên loại NVBH: lấy (các) Tuyến đang được gán HÔM NAY (`RouteSalesmanAssignment`, lọc theo effectiveDate/endDate như đã làm cho Chi nhánh trước đây) → lọc khách hàng theo đúng Thứ trong tuần + đúng Tuần ISO hiện tại (**dùng CHUNG công thức với `computeVisitType()` ở Frontend** để khớp đúng tag "Đúng tuyến/Trái tuyến" đã có, không lệch 2 nơi) → trừ đi khách đã "Kết thúc ghé thăm" hôm nay.
+- `RouteVisitController`: `POST /api/route-visits` ghi nhận kết thúc ghé thăm.
+- **Quan trọng - giới hạn phạm vi lọc để không phá tính năng cũ**: `GET /api/customers` mặc định vẫn trả FULL danh sách như trước (dùng cho mọi nơi CHỌN khách hàng, vd lúc Tạo đơn hàng - vẫn tạo được đơn cho khách "trái tuyến/trái tuần" như thiết kế gốc, chỉ cảnh báo bằng tag, không chặn). CHỈ khi gọi kèm `?todayOnly=true` (đúng param App dùng ở màn "Khách hàng") mới áp dụng lọc trên - tránh vô tình chặn luôn cả việc tạo đơn bán hàng đột xuất ngoài lịch.
+
+**Đã làm (mobile)**: `customers/index.js` gọi `GET /customers?todayOnly=true`; `customers/visit.js` nút "Kết thúc ghé thăm" giờ gọi thật `POST /api/route-visits` rồi mới quay lại màn danh sách (tự tải lại nhờ `useFocusEffect` sẵn có, không cần code thêm).
+
+**Đã test qua API thật**: xác nhận EMP-sale01 (Tuyến R-HCM-01) hôm nay (Thứ 7, tuần ISO 49) đúng là KHÔNG có khách hàng nào lên lịch (đã kiểm tra chéo bằng SQL trực tiếp - dữ liệu mẫu hiện tại không có dòng nào lên lịch đúng tuần 49, không phải lỗi code). Test riêng API "Kết thúc ghé thăm": gọi 2 lần liên tiếp cho cùng khách hàng trong ngày - chỉ tạo đúng 1 dòng ghi nhận (không lỗi trùng, đã dọn dữ liệu test). Xác nhận `GET /customers` (không kèm `todayOnly`) vẫn trả đủ 480 khách như cũ. Build backend sạch.
+
+## 📅 Nạp dữ liệu lịch ghé thăm cho 15 ngày tới (2026-12-05 → 2026-12-19) (2026-12-05)
+
+**Yêu cầu**: vì test thấy hôm nay (tuần 49) đang trống hoàn toàn (không phải lỗi, chỉ là dữ liệu mẫu cũ không phủ tới tuần này), người dùng muốn nạp thêm dữ liệu để các NVBH có khách hàng hiện ra trong 15 ngày tới, phục vụ test/demo tính năng "Khách hàng hôm nay" vừa làm.
+
+**Đã làm**: 15 ngày tới (2026-12-05 → 2026-12-19) rơi vào đúng 3 Tuần ISO: **49, 50, 51**. Với cả 500 dòng `route_master_outlet` thuộc 33 Tuyến đang có NVBH hoạt động (áp dụng cho `WEB_ORN` - chưa làm cho `WEB_ACE`/`WEB_BEL` vì 2 tenant đó hiện chỉ dùng để test, chưa ai thao tác thật), **gộp thêm 3 tuần 49/50/51** vào cột `visit_weeks` sẵn có của từng dòng (giữ nguyên lịch Thứ trong tuần đã có sẵn, chỉ thêm tuần - không đổi/xóa dữ liệu lịch gốc nào). Đã backup `visit_weeks` gốc vào bảng `route_master_outlet_backup_20261205` trước khi sửa, phòng khi cần khôi phục lại.
+
+**Đã xác nhận qua API thật**: `sale01` giờ thấy đúng **10 khách hàng** cho hôm nay (trước đó là 0); tổng toàn hệ thống có **233 khách hàng** khớp lịch hôm nay (Thứ 7, tuần 49) - trải đều hợp lý trên 33 Tuyến đang hoạt động. Dữ liệu các ngày còn lại trong 15 ngày tới cũng đã được phủ tương tự (mọi tổ hợp Thứ trong tuần của mỗi khách hàng đều rơi vào ít nhất 1 ngày trong khoảng tuần 49-51).
+
+## 🔒 Chỉ được ghé thăm 1 Khách hàng tại 1 thời điểm (2026-12-05)
+
+**Yêu cầu**: sau khi bấm "Ghé thăm" 1 khách hàng, phải bấm "Kết thúc ghé thăm" cho khách đó xong mới được ghé khách hàng khác.
+
+**Đã làm**: thêm `VisitContext.js` (Context mới, CHỈ lưu trong bộ nhớ - giống quyết định đã chốt cho `NotificationContext` trước đây, không dùng AsyncStorage) theo dõi "đang ghé thăm khách hàng nào" (`activeVisit`). `customers/index.js`: nút "→ Ghé thăm" của MỌI khách hàng khác bị khóa (xám, không bấm được) khi đang có 1 lượt ghé thăm dở dang; thêm 1 banner vàng ở đầu danh sách "Đang ghé thăm: [tên khách]" - bấm vào quay lại đúng màn Visit đang dở; khách đang ghé đổi chữ nút thành "→ Tiếp tục ghé thăm". `customers/visit.js`: bấm "Kết thúc ghé thăm" (sau khi gọi API thành công) mới gọi `endVisit()` mở khóa lại.
+
+**Lưu ý**: đây là ràng buộc ở tầng Frontend (điều hướng/UX), không phải chặn ở Backend - nếu app bị tắt giữa chừng 1 lượt ghé thăm thì mở lại app sẽ tự do (không bị kẹt khóa mãi), khớp đúng quyết định "không cần lưu bền" đã chốt trước đây cho phần thông báo.
+
+## 🔧 Sửa 3 lỗi hạ tầng khi chạy `scripts/start-all.ps1` (2026-12-06)
+
+**Bối cảnh**: chạy `start-all.ps1` (script tv2 viết) để mở Web + App + Public thì Eureka/Gateway/cả 5 AI service đều không lên. Đã dò ra 3 nguyên nhân riêng biệt (không phải 1 bug duy nhất):
+
+1. **Thiếu RAM làm Eureka + API Gateway chết lúc khởi động** (máy chỉ còn ~2.5-3GB trống/16GB lúc đó) - 2 tiến trình Java chết hẳn (cả tiến trình lẫn cửa sổ đều biến mất, không phải treo). Đã tắt 2 tiến trình JRE phụ trợ của Java Language Server (VS Code, không phải code của dự án - đúng kiểu đã tắt 1 lần trước đây) để lấy lại RAM, rồi mở lại Eureka + API Gateway thủ công (`java -jar ...`, có redirect log ra file để xem lỗi thật thay vì đoán) - cả 2 lên sạch, không còn lỗi.
+2. **5 AI service (Forecasting/Stock-risk/Anomaly/Chatbot/Report) không lên được vì venv là venv Linux** (`ai-services/.venv/bin/...`, không phải `Scripts/...` của Windows) - đúng quy ước cũ là 4 AI service chạy trong WSL, nhưng `start-all.ps1` lại gọi thẳng `uvicorn` trên PowerShell Windows (không có uvicorn global, mà có thì cũng không chạy được venv Linux). Đã tự chạy lại cả 5 service trong WSL (`source .venv/bin/activate` rồi `uvicorn main:app --app-dir <service> --port <port>`).
+3. **AI service chạy trong WSL không đăng ký được vào Eureka** (`Chua ket noi duoc Service Registry... Connection refused`) dù Eureka đã lên - do mặc định dùng `EUREKA_SERVER_URL=http://localhost:8761/eureka`, mà WSL2 gọi ra Windows qua `localhost` KHÔNG tự forward được (chiều ngược - Windows gọi vào WSL qua `localhost` thì được, đây là lý do MySQL/Docker vẫn gọi được bình thường vì Docker Desktop tự lo phần đó). Đã trỏ `EUREKA_SERVER_URL=http://172.20.176.1:8761/eureka` (IP gateway của WSL thấy Windows, lấy từ `ip route show`) khi chạy 5 service - cả 5 đăng ký được vào Eureka ngay.
+4. **Phát hiện thêm, không liên quan start-all.ps1**: `DWH_ORN` (database Data Warehouse cho tenant ORN) **chưa từng được tạo** trên máy này kể từ đợt tv2 đổi sang kiến trúc multi-tenant - AI Anomaly-detection lỗi `Access denied ... DWH_ORN` vì database không tồn tại, không phải lỗi quyền. Đã chạy `scripts/provision-dwh.sh ORN` (sao chép cấu trúc + dữ liệu từ `erp_qlkho_dw` gốc, script có sẵn của tv2) rồi `GRANT ALL ON \`DWH_%\`.* TO erp_user` (bổ sung quyền theo pattern tên, giống đã làm cho `WEB_%`/`APP_%` trước đây nhưng quên `DWH_%`). Chưa làm cho `DWH_ACE`/`DWH_BEL` (2 tenant đó chưa ai dùng thật).
+
+**Kết quả cuối**: đã verify từng port bằng gọi API/HTTP thật (không chỉ xem cổng mở): Backend `/actuator/health` → UP, Frontend → 200, cả 5 AI service `/health` → ok và đã thấy "Da dang ky ... vao Service Registry", gọi qua Gateway (`/api/forecast/health`, `/api/anomaly/health`) → route đúng (401 vì chưa đăng nhập, đúng hành vi). Link Cloudflare Tunnel mới: xem log `scripts/logs/cloudflared.log`. **Chưa làm được**: bước tự cập nhật link lên Vercel (`erpqlkho.vercel.app`) bị lỗi "No existing credentials found" - phiên đăng nhập `vercel` trên máy đã hết hạn, cần `vercel login` (xác thực qua trình duyệt) mới cập nhật được link mới cho App di động.
+
+## 🔧 Sửa tiếp: Data Warehouse `DWH_ORN` cũ lệch schema rất nhiều so với code ETL hiện tại (2026-12-06)
+
+**Phát hiện khi test lại trang chủ Web**: "Dự báo hết hàng (AI)" vẫn báo lỗi dù Forecasting service đã chạy. Soi log thật thì không phải lỗi kết nối - mà `DWH_ORN` (database vừa tạo bằng `provision-dwh.sh`, chép nguyên schema cũ từ `erp_qlkho_dw`) **lệch rất nhiều cột** so với những gì code ETL (`etl/transform/*.py`) hiện đang cần - rõ ràng code ETL đã được nâng cấp nhiều đợt (thêm ĐVT, slicer cho PowerBI, chuỗi liên kết SO-DO-HĐ...) nhưng **chưa ai từng chạy lại `run_etl.py` để áp dụng các cột mới vào DB thật** - kể cả `erp_qlkho_dw` gốc cũng bị lệch tương tự, không phải lỗi do tôi tạo `DWH_ORN`.
+
+**Đã sửa (chỉ trên `DWH_ORN` - database đang dùng thật, không đụng `erp_qlkho_dw` gốc vì không còn ai dùng nữa)**:
+- `dim_product`: đổi tên cột `unit_code` → `uom_code` (khớp đúng tên code ETL dùng).
+- `dim_customer`: đổi tên cột `region/province/ward` → `region_name/province_name/ward_name`.
+- `fact_sellout`: thêm 26 cột còn thiếu (`base_quantity`, `customer_key`, `warehouse_key`, `slicer_*`, chuỗi `delivery_*`/`invoice_*`, nhóm sản phẩm/khách hàng...).
+- `fact_tonkho`: thêm 8 cột còn thiếu (`snapshot_year/month`, `category_code`, `branch_code`, `slicer_*`, `etl_batch_date`).
+- `fact_tonkho_movement`: thêm 8 cột còn thiếu (`txn_id`, `category_code`, `branch_code`, `txn_type`, `reference_type`, `slicer_*`, `etl_batch_date`).
+- Tạo thêm bảng `last_date_refresh` (ETL dùng để ghi "lần cập nhật gần nhất" cho PowerBI) - chưa từng được tạo.
+
+**Đã chạy lại `python etl/run_etl.py --tenant ORN`** (trong WSL, dùng venv có sẵn của AI service) sau khi sửa - chạy xong sạch cả 8 bước, đối chiếu OLTP ↔ DW khớp 100% (`fact_sellout` 13.076 dòng, `fact_inbound` 1.445 dòng, tồn kho khớp trên cả 79 cặp sản phẩm×kho). Verify Forecasting bằng log thật: liên tục `POST /forecast` trả `200 OK` (frontend tự gọi khi mở trang chủ).
+
+**Lưu ý cho lần sau**: nếu sửa thêm cột mới trong `etl/transform/*.py`, nhớ chạy lại `run_etl.py` ngay (có báo lỗi rõ ràng "Unknown column..." nếu quên - không âm thầm sai dữ liệu). `data-warehouse/schema/*.sql` (file SQL mô tả cấu trúc DW) **đã lỗi thời rất nhiều so với DB thật** (không có `fact_sellout`/`fact_tonkho`/`fact_tonkho_movement` nào cả) - đừng dùng file đó làm tài liệu tham chiếu nữa, chỉ nên tin vào `DESCRIBE` trực tiếp trên DB.
+
+**Sửa thêm 1 lỗi cùng gốc rễ**: trang "BC bán hàng" (`frontend/src/pages/reports/SalesReport`) gọi `GET /reports/sellout` - báo 500 (không phải "Failed to fetch" thật, do lỗi server không có CORS header nên trình duyệt hiện nhầm thành "Failed to fetch"). Log thật: `Unknown column 'dc.district_name'` - cột `dim_customer.district_name` chưa từng tồn tại (ETL hiện chưa nạp cấp Quận/Huyện cho dimension này, chỉ có ở `fact_sellout.customer_district` trực tiếp). Đã thêm cột `district_name` (NULL - chỉ là cột dự phòng cho COALESCE, không ảnh hưởng vì cột chính `fs.customer_district` vẫn có dữ liệu đúng). Đã test đủ cả 5 endpoint của Report service (`/reports/sales`, `/reports/inventory`, `/reports/sellout`, `/reports/tonkho`, `/reports/tonkho-movement`) đều trả `200`.
+
+**Xác nhận cho người dùng**: không phải thiếu code của tv2 (đã `git fetch` kiểm tra, 100% khớp remote) - toàn bộ các lỗi "BC bán hàng"/"Dự báo hết hàng" hôm nay đều do cùng 1 nguồn: dữ liệu `DWH_ORN` tạo hôm qua bị lệch schema so với code, không phải do thiếu file hay thiếu tính năng.

@@ -14,6 +14,7 @@ import com.erpqlkho.backend.common.exception.ApiException;
 import com.erpqlkho.backend.inventory.dto.VanSaleReturnDto;
 import com.erpqlkho.backend.inventory.entity.VanSaleReturn;
 import com.erpqlkho.backend.inventory.entity.VanSaleReturnItem;
+import com.erpqlkho.backend.inventory.repository.StockTransactionRepository;
 import com.erpqlkho.backend.inventory.repository.VanSaleReturnRepository;
 import com.erpqlkho.backend.system.service.NumberingConfigService;
 import com.erpqlkho.backend.user.entity.User;
@@ -25,6 +26,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 // "Tra hang" (App Van-Sale) - chieu NGUOC lai VanSaleAdvanceService: NVBH tra hang con du cuoi
 // ngay ve Kho Main. App CHI gui yeu cau (DRAFT) - phai cho thu kho xac nhan tren Web (giong
@@ -41,6 +45,7 @@ public class VanSaleReturnService {
     private final WarehouseRepository warehouseRepository;
     private final UserRepository userRepository;
     private final StockService stockService;
+    private final StockTransactionRepository stockTransactionRepository;
     private final EmployeeStockService employeeStockService;
     private final NumberingConfigService numberingConfigService;
     private final UomConversionService uomConversionService;
@@ -52,6 +57,21 @@ public class VanSaleReturnService {
     public List<VanSaleReturn> findAll() {
         List<VanSaleReturn> all = vanSaleReturnRepository.findAll();
         all.forEach(this::enrichResolvedBranch);
+        Map<Long, VanSaleReturn> closedById = all.stream()
+                .filter(document -> "CLOSED".equals(document.getStatus()))
+                .collect(Collectors.toMap(VanSaleReturn::getId, Function.identity()));
+        if (!closedById.isEmpty()) {
+            stockTransactionRepository.findDocumentWarehouses("VAN_SALE_RETURN").forEach(movement -> {
+                VanSaleReturn document = closedById.get(movement.getDocumentId());
+                if (document != null) {
+                    if ("OUT".equals(movement.getDirection()) && document.getFromWarehouseName() == null) {
+                        document.setFromWarehouseName(movement.getWarehouseName());
+                    } else if ("IN".equals(movement.getDirection()) && document.getToWarehouseName() == null) {
+                        document.setToWarehouseName(movement.getWarehouseName());
+                    }
+                }
+            });
+        }
         return all;
     }
 

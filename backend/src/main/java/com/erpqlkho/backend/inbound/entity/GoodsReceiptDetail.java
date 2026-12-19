@@ -1,6 +1,7 @@
 package com.erpqlkho.backend.inbound.entity;
 
 import com.erpqlkho.backend.category.product.entity.Product;
+import com.erpqlkho.backend.category.uom.entity.Uom;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -40,9 +41,16 @@ public class GoodsReceiptDetail {
     @Column(nullable = false, precision = 18, scale = 3)
     private BigDecimal quantity;
 
-    @Column(name = "unit_price", nullable = false, precision = 18, scale = 2)
+    @ManyToOne(fetch = FetchType.EAGER)
+    @JoinColumn(name = "uom_id")
+    private Uom uom;
+
+    @Column(name = "base_quantity", precision = 18, scale = 3)
+    private BigDecimal baseQuantity;
+
+    @Column(name = "unit_price", precision = 18, scale = 2)
     private BigDecimal unitPrice;
 
-    @Column(nullable = false, precision = 18, scale = 2)
+    @Column(precision = 18, scale = 2)
     private BigDecimal amount;
 }

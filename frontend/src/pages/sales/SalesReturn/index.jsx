@@ -15,11 +15,11 @@ const { TextArea } = Input;
 function statusTag(status) {
   if (status === 'CLOSED') return <Tag color="green">Đã duyệt</Tag>;
   if (status === 'CANCELLED') return <Tag color="red">Đã hủy</Tag>;
-  return <Tag color="gold">Nháp</Tag>;
+  return <Tag color="gold">Chờ duyệt</Tag>;
 }
 
 const STATUS_FILTER_OPTIONS = [
-  { value: 'DRAFT', label: 'Nháp' },
+  { value: 'DRAFT', label: 'Chờ duyệt' },
   { value: 'CLOSED', label: 'Đã duyệt' },
   { value: 'CANCELLED', label: 'Đã hủy' },
 ];

@@ -2,14 +2,23 @@ package com.erpqlkho.backend.sales.repository;
 
 import com.erpqlkho.backend.sales.dto.InvoiceOptionDto;
 import com.erpqlkho.backend.sales.entity.Invoice;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 
 public interface InvoiceRepository extends JpaRepository<Invoice, Long> {
     boolean existsByInvoiceNumber(String invoiceNumber);
+    boolean existsBySalesOrderIdAndStatusNot(Long salesOrderId, String status);
+    boolean existsBySalesOrderIdAndDeliveryOrderIsNullAndStatusNot(Long salesOrderId, String status);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<Invoice> findForUpdateById(Long id);
 
     // Dung cho combobox "Hoa don goc" o man Tra hang cua khach (SalesReturn) - chi 4 truong rut
     // gon, KHONG tai ca Invoice (xem InvoiceOptionDto vi sao can cai nay).
@@ -27,21 +36,34 @@ public interface InvoiceRepository extends JpaRepository<Invoice, Long> {
             "select distinct i.salesOrder.id from Invoice i where i.status <> 'CANCELLED'")
     List<Long> findActiveSalesOrderIds();
 
-    // Dung cho luoi "Hoa don" (phan trang server-side) - loc theo chi nhanh (qua Don hang ban ->
-    // kho xuat) + tim theo so hoa don/so don hang, moi nhat truoc. Xem InvoiceController.search().
-    // displayStatus: khop dung 3 trang thai hien thi tren luoi (xem invoiceStatusTag() o frontend
-    // Invoice/index.jsx) - KHAC voi cot i.status that trong DB (chi co ACTIVE/CANCELLED) vi "Tra
-    // hang" la trang thai suy ra tu co ton tai Phieu tra hang DANG hieu luc (CLOSED) gan voi hoa don
-    // nay hay khong, khong phai 1 cot rieng. null/rong = khong loc theo trang thai.
+    String HAS_RETURN = """
+            exists (
+                select 1 from SalesReturn r
+                where r.status in ('DRAFT', 'CLOSED')
+                  and (r.invoice = i or (
+                      r.invoice is null and r.salesOrder = i.salesOrder
+                      and not exists (select 1 from Invoice other where other.salesOrder = i.salesOrder and other.id <> i.id)
+                  ))
+            )
+            """;
+
+    @org.springframework.data.jpa.repository.Query(
+            "select i.id from Invoice i where i.id in :invoiceIds and i.status <> 'CANCELLED' and " + HAS_RETURN)
+    Set<Long> findReturnedInvoiceIds(@org.springframework.data.repository.query.Param("invoiceIds") List<Long> invoiceIds);
+
     @org.springframework.data.jpa.repository.Query("""
             select i from Invoice i
             where (:branchId is null or i.salesOrder.warehouse.branch.id = :branchId)
               and (:displayStatus is null or :displayStatus = ''
                    or (:displayStatus = 'CANCELLED' and i.status = 'CANCELLED')
                    or (:displayStatus = 'RETURNED' and i.status <> 'CANCELLED'
-                       and exists (select 1 from SalesReturn r where r.invoice = i and r.status = 'CLOSED'))
+                       and
+            """ + HAS_RETURN + """
+                   )
                    or (:displayStatus = 'ACTIVE' and i.status <> 'CANCELLED'
-                       and not exists (select 1 from SalesReturn r where r.invoice = i and r.status = 'CLOSED')))
+                       and not
+            """ + HAS_RETURN + """
+                   ))
               and (:search is null or :search = ''
                    or lower(i.invoiceNumber) like lower(concat('%', :search, '%'))
                    or lower(i.salesOrder.docNumber) like lower(concat('%', :search, '%')))

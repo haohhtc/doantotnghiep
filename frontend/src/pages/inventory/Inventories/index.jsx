@@ -38,8 +38,7 @@ export default function InventoriesPage() {
   const [branchProducts, setBranchProducts] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
   const [stockRows, setStockRows] = useState([]);
-  const [pendingLines, setPendingLines] = useState([]);
-  const [closedVanWarehouseIdByOrderId, setClosedVanWarehouseIdByOrderId] = useState({});
+  const [committedStock, setCommittedStock] = useState([]);
   const [searchText, setSearchText] = useState('');
   const [filterValues, setFilterValues] = useState({});
   const [loading, setLoading] = useState(true);
@@ -56,32 +55,13 @@ export default function InventoriesPage() {
       axiosClient.get(`/branches/${selectedBranchId}/products`, { skipCache: true }),
       axiosClient.get('/warehouses', { params: { branchId: selectedBranchId }, skipCache: true }),
       axiosClient.get('/stock', { skipCache: true }),
-      // Endpoint nhe (5 cot, da loc san PENDING/CONFIRMED) thay cho tai toan bo /sales-orders -
-      // entity SalesOrder co 7 quan he EAGER + 1 EAGER collection, GET toan bo ~6000+ don rat cham
-      // (dung nguyen nhan lam cham man Don hang ban truoc day - xem SalesOrderRepository).
-      axiosClient.get('/sales-orders/pending-committed-lines', { skipCache: true }),
-      // 2 endpoint nhe (chi vai cot can thiet) thay cho tai toan bo Don giao hang/Hoa don (4000+
-      // dong moi cai) - truoc day lam trang nay cham ro ret du backend da nhanh hon nhieu.
-      axiosClient.get('/delivery-orders/closed-van-mapping', { skipCache: true }),
-      axiosClient.get('/invoices/active-sales-order-ids', { skipCache: true }),
+      axiosClient.get('/sales-orders/committed-stock', { params: { branchId: selectedBranchId }, skipCache: true }),
     ])
-      .then(([productsRes, warehousesRes, stockRes, linesRes, vanMappingRes, activeInvoiceIdsRes]) => {
+      .then(([productsRes, warehousesRes, stockRes, committedRes]) => {
         setBranchProducts(productsRes.data.data);
         setWarehouses(warehousesRes.data.data);
         setStockRows(stockRes.data.data);
-        // "Da dat hang" = don PENDING + CONFIRMED (da loc o backend), chua xuat Hoa don, con "giu
-        // cho" o 1 trong 3 truong hop (khop AvailabilityService/sumCommittedBase o backend - sua V39):
-        //  1) Con nam o kho nguon (Main) - chua co Don giao hang CLOSED.
-        //  2) Dat thang tu kho Van (van sale truc tiep) - tinh den khi xuat Hoa don.
-        //  3) Da co Don giao hang CLOSED -> hang da nam o kho Van do, van phai tinh la "giu cho"
-        //     tai dung kho Van ay cho den khi xuat Hoa don (truoc day bi bo sot, hien 0 sai).
-        // Chi tinh hoa don CON HIEU LUC (status != CANCELLED) - don co hoa don da Huy van phai tinh
-        // la dang "giu cho" cho den khi xuat hoa don MOI thanh cong.
-        const invoicedOrderIds = new Set(activeInvoiceIdsRes.data.data);
-        const vanIdByOrderId = {};
-        vanMappingRes.data.data.forEach((m) => { vanIdByOrderId[m.salesOrderId] = m.vanWarehouseId; });
-        setClosedVanWarehouseIdByOrderId(vanIdByOrderId);
-        setPendingLines(linesRes.data.data.filter((l) => !invoicedOrderIds.has(l.salesOrderId)));
+        setCommittedStock(committedRes.data.data);
       })
       .catch((err) => message.error(err.response?.data?.message || 'Không tải được dữ liệu tồn kho'))
       .finally(() => setLoading(false));
@@ -131,30 +111,9 @@ export default function InventoriesPage() {
     };
   }, []);
 
-  // pendingLines co the toi ~3.000 dong toan he thong (chi loc theo chi nhanh/san pham luc hien
-  // bang se qua cham neu quet lai tu dau cho TUNG o "Da dat hang") - gop san thanh 1 Map 1 lan moi
-  // khi pendingLines/closedVanWarehouseIdByOrderId doi (useMemo), tung o chi tra cuu O(1).
-  const committedMap = useMemo(() => {
-    const map = new Map();
-    pendingLines.forEach((l) => {
-      const vanWarehouseId = closedVanWarehouseIdByOrderId[l.salesOrderId];
-      const productId = l.productId;
-      if (productId == null) return;
-      const qty = Number(l.baseQuantity);
-      const stillAtSourceMain = l.warehouseType !== 'VAN' && vanWarehouseId == null;
-      const directVanSale = l.warehouseType === 'VAN';
-      if (stillAtSourceMain || directVanSale) {
-        const key = `${l.warehouseId}-${productId}`;
-        map.set(key, (map.get(key) || 0) + qty);
-      }
-      if (vanWarehouseId != null) {
-        const key = `${vanWarehouseId}-${productId}`;
-        map.set(key, (map.get(key) || 0) + qty);
-      }
-    });
-    return map;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pendingLines, closedVanWarehouseIdByOrderId]);
+  const committedMap = useMemo(() => new Map(committedStock.map((row) => [
+    `${row.warehouseId}-${row.productId}`, Number(row.baseQuantity),
+  ])), [committedStock]);
 
   function committedOf(productId, warehouseId) {
     return committedMap.get(`${warehouseId}-${productId}`) || 0;

@@ -39,13 +39,15 @@ public class GoodsReceiptDto {
     @Setter
     public static class DetailDto {
 
+        private Long id;
+
         @NotNull(message = "San pham khong duoc de trong")
         private Long productId;
 
         @NotNull(message = "So luong khong duoc de trong")
         private BigDecimal quantity;
 
-        @NotNull(message = "Don gia khong duoc de trong")
-        private BigDecimal unitPrice;
+        private Long uomId;
+
     }
 }

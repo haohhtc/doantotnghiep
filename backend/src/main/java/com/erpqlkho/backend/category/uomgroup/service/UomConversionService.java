@@ -31,8 +31,11 @@ public class UomConversionService {
         if (uom == null || product.getUomGroup() == null) return BigDecimal.ONE;
         return uomConversionRepository.findByUomGroupIdAndUomId(product.getUomGroup().getId(), uom.getId())
                 .map(c -> c.getFactor())
-                .orElseThrow(() -> ApiException.conflict("Don vi tinh " + uom.getName() + " khong thuoc nhom quy doi cua san pham "
-                        + product.getCode()));
+                .orElseGet(() -> {
+                    if (product.getUomGroup().getBaseUom().getId().equals(uom.getId())) return BigDecimal.ONE;
+                    throw ApiException.conflict("Don vi tinh " + uom.getName() + " khong thuoc nhom quy doi cua san pham "
+                            + product.getCode());
+                });
     }
 
     public BigDecimal toBase(Product product, Uom uom, BigDecimal quantity) {

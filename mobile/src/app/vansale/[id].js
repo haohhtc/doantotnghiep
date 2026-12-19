@@ -1,13 +1,13 @@
 import { useCallback, useState } from 'react';
 import { useFocusEffect, useLocalSearchParams, router } from 'expo-router';
-import { View, Text, Pressable, StyleSheet, ActivityIndicator, ScrollView, Alert } from 'react-native';
+import { View, Text, Pressable, StyleSheet, ActivityIndicator, ScrollView } from 'react-native';
 import { apiClient, errorMessage } from '../../api/client';
 import { computeLine, taxRateOf } from '../../utils/pricing';
 
 const STATUS_LABEL = { PENDING: 'Chờ xác nhận', CONFIRMED: 'Đã duyệt', CANCELLED: 'Đã hủy' };
 
-// Xem chi tiet day du 1 don Van Sale. PENDING: cho sua/xoa/xac nhan (API update/delete chi cho
-// phep khi con PENDING). CONFIRMED: dan sang man invoice.js rieng de xuat hoa don.
+// Xem chi tiet day du 1 don Van Sale (chi xem - KHONG co nut Sua/Xoa/Xac nhan; don Van tao ra la
+// Da duyet + co Hoa don ngay). CONFIRMED chua du hoa don (du lieu cu): dan sang invoice.js.
 export default function VanSaleDetail() {
   const { id } = useLocalSearchParams();
   const [order, setOrder] = useState(null);
@@ -46,40 +46,6 @@ export default function VanSaleDetail() {
       load();
     }, [load])
   );
-
-  async function handleConfirmOrder() {
-    setActing(true);
-    setError(null);
-    try {
-      await apiClient.post(`/api/sales-orders/${id}/confirm`);
-      load();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setActing(false);
-    }
-  }
-
-  function handleDelete() {
-    Alert.alert('Xóa đơn', `Xóa đơn ${order.docNumber}?`, [
-      { text: 'Hủy', style: 'cancel' },
-      {
-        text: 'Xóa',
-        style: 'destructive',
-        onPress: async () => {
-          setActing(true);
-          setError(null);
-          try {
-            await apiClient.delete(`/api/sales-orders/${id}`);
-            router.back();
-          } catch (e) {
-            setError(errorMessage(e));
-            setActing(false);
-          }
-        },
-      },
-    ]);
-  }
 
   if (loading) return <ActivityIndicator style={{ marginTop: 40 }} />;
   if (!order) return <Text style={styles.error}>{error}</Text>;
@@ -127,23 +93,7 @@ export default function VanSaleDetail() {
 
       {error ? <Text style={styles.error}>{error}</Text> : null}
 
-      {order.status === 'PENDING' ? (
-        <View style={styles.actionRow}>
-          <Pressable
-            style={[styles.actionBtn, styles.editBtn]}
-            onPress={() => router.push({ pathname: '/vansale/edit', params: { id } })}
-            disabled={acting}
-          >
-            <Text style={styles.actionBtnText}>Sửa đơn</Text>
-          </Pressable>
-          <Pressable style={[styles.actionBtn, styles.deleteBtn]} onPress={handleDelete} disabled={acting}>
-            <Text style={styles.actionBtnText}>Xóa đơn</Text>
-          </Pressable>
-          <Pressable style={[styles.actionBtn, styles.confirmBtn]} onPress={handleConfirmOrder} disabled={acting}>
-            {acting ? <ActivityIndicator color="#fff" /> : <Text style={styles.actionBtnText}>Xác nhận</Text>}
-          </Pressable>
-        </View>
-      ) : order.status === 'CONFIRMED' && !fullyInvoiced ? (
+      {order.status === 'CONFIRMED' && !fullyInvoiced ? (
         <Pressable
           style={[styles.actionBtn, styles.invoiceBtn, { marginTop: 20 }]}
           onPress={() => router.push({ pathname: '/vansale/invoice', params: { id } })}
@@ -174,10 +124,7 @@ const styles = StyleSheet.create({
   totalRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 10, borderTopWidth: 2, borderTopColor: '#d4380d' },
   totalLabel: { fontWeight: '700' },
   totalValue: { fontWeight: '700', color: '#d4380d' },
-  actionRow: { flexDirection: 'row', gap: 8, marginTop: 20 },
   actionBtn: { flex: 1, borderRadius: 8, padding: 12, alignItems: 'center' },
-  editBtn: { backgroundColor: '#1677ff' },
-  deleteBtn: { backgroundColor: '#999' },
   confirmBtn: { backgroundColor: '#389e0d' },
   invoiceBtn: { backgroundColor: '#d4380d' },
   actionBtnText: { color: '#fff', fontWeight: '600' },

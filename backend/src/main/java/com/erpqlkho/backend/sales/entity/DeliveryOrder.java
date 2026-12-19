@@ -47,10 +47,13 @@ public class DeliveryOrder extends BaseEntity {
     @JoinColumn(name = "warehouse_id", nullable = false)
     private Warehouse warehouse;
 
-    // Kho Van da nhan hang khi Xac nhan giao (V38). null = don giao cu, da tru thang ton Main.
+    // Kho xe tai nhan hang cua cac don giao theo luong chuyen kho cu.
     @ManyToOne(fetch = FetchType.EAGER)
     @JoinColumn(name = "van_warehouse_id")
     private Warehouse vanWarehouse;
+
+    @Column(name = "source_stock_issued", nullable = false)
+    private boolean sourceStockIssued;
 
     @Column(length = 500)
     private String remarks;

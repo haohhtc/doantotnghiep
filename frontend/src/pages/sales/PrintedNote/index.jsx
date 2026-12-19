@@ -351,14 +351,15 @@ export default function PrintedNotePage() {
   const subTypeOptions = documentType === 'STOCK_ISSUE' ? REASON_FILTER_OPTIONS : ORDER_TYPE_FILTER_OPTIONS;
   const columns = documentType === 'STOCK_ISSUE' ? STOCK_ISSUE_COLUMNS : DELIVERY_NOTE_COLUMNS;
 
-  // Tung dong hang trong TAT CA chung tu dang chon, gop theo san pham - dung chung cho Phieu xuat
+  // Tung dong hang trong TAT CA chung tu dang chon, gop theo san pham va DVT - dung chung cho Phieu xuat
   // kho tong hop (chi can 1 lan duyet, khong quan tam chung tu nao).
   const aggregatedItems = useMemo(() => {
     const byProduct = new Map();
     selectedOrders.forEach((order) => {
       (order.items || []).forEach((item) => {
-        const key = item.product.id;
-        const row = byProduct.get(key) || { product: item.product, uom: item.uom, quantity: 0 };
+        const uom = item.uom || item.product.uomGroup?.baseUom || item.product.inventoryUom;
+        const key = JSON.stringify([item.product.id, uom?.id]);
+        const row = byProduct.get(key) || { key, product: item.product, uom, quantity: 0 };
         row.quantity += Number(item.quantity);
         byProduct.set(key, row);
       });
@@ -687,7 +688,7 @@ export default function PrintedNotePage() {
               </thead>
               <tbody>
                 {aggregatedItems.map((row, idx) => (
-                  <tr key={row.product.id}>
+                  <tr key={row.key}>
                     <td style={{ textAlign: 'center' }}>{idx + 1}</td>
                     <td>{row.product.code}</td>
                     <td>{row.product.name}</td>

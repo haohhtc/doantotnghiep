@@ -4,6 +4,8 @@ import com.erpqlkho.backend.category.product.entity.Product;
 import com.erpqlkho.backend.category.product.repository.ProductRepository;
 import com.erpqlkho.backend.category.supplier.entity.Supplier;
 import com.erpqlkho.backend.category.supplier.repository.SupplierRepository;
+import com.erpqlkho.backend.category.uom.entity.Uom;
+import com.erpqlkho.backend.category.uomgroup.service.UomConversionService;
 import com.erpqlkho.backend.category.warehouse.entity.Warehouse;
 import com.erpqlkho.backend.category.warehouse.repository.WarehouseRepository;
 import com.erpqlkho.backend.common.exception.ApiException;
@@ -22,6 +24,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 // IN-01..04: tao/quan ly phieu nhap hang, xac nhan se cong ton kho (IN-03).
 @Service
@@ -34,6 +40,7 @@ public class GoodsReceiptService {
     private final ProductRepository productRepository;
     private final UserRepository userRepository;
     private final StockService stockService;
+    private final UomConversionService uomConversionService;
     private final NumberingConfigService numberingConfigService;
 
     public List<GoodsReceipt> findAll() {
@@ -83,7 +90,8 @@ public class GoodsReceiptService {
         requireDraft(receipt);
 
         for (GoodsReceiptDetail detail : receipt.getDetails()) {
-            stockService.increase(detail.getProduct(), receipt.getWarehouse(), detail.getQuantity(),
+            stockService.increase(detail.getProduct(), receipt.getWarehouse(),
+                    detail.getBaseQuantity() != null ? detail.getBaseQuantity() : detail.getQuantity(),
                     "GOODS_RECEIPT", receipt.getId());
         }
 
@@ -98,15 +106,26 @@ public class GoodsReceiptService {
         receipt.setWarehouse(findWarehouse(dto.getWarehouseId()));
         receipt.setRemarks(dto.getRemarks());
 
+        Map<Long, GoodsReceiptDetail> existingDetails = receipt.getDetails().stream()
+                .collect(Collectors.toMap(GoodsReceiptDetail::getId, Function.identity()));
         receipt.getDetails().clear();
         List<GoodsReceiptDetail> details = new ArrayList<>();
         for (GoodsReceiptDto.DetailDto detailDto : dto.getDetails()) {
             GoodsReceiptDetail detail = new GoodsReceiptDetail();
             detail.setGoodsReceipt(receipt);
-            detail.setProduct(findProduct(detailDto.getProductId()));
+            Product product = findProduct(detailDto.getProductId());
+            Uom uom = uomConversionService.findUom(detailDto.getUomId());
+            detail.setProduct(product);
             detail.setQuantity(detailDto.getQuantity());
-            detail.setUnitPrice(detailDto.getUnitPrice());
-            detail.setAmount(detailDto.getQuantity().multiply(detailDto.getUnitPrice()));
+            detail.setUom(uom);
+            detail.setBaseQuantity(uomConversionService.toBase(product, uom, detailDto.getQuantity()));
+            GoodsReceiptDetail previous = detailDto.getId() == null ? null : existingDetails.get(detailDto.getId());
+            if (previous != null && previous.getProduct().getId().equals(product.getId())
+                    && Objects.equals(previous.getUom() == null ? null : previous.getUom().getId(), detailDto.getUomId())
+                    && previous.getQuantity().compareTo(detailDto.getQuantity()) == 0) {
+                detail.setUnitPrice(previous.getUnitPrice());
+                detail.setAmount(previous.getAmount());
+            }
             details.add(detail);
         }
         receipt.getDetails().addAll(details);

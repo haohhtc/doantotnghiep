@@ -20,4 +20,7 @@ public class Role extends BaseEntity {
     private String name;
 
     private String description;
+
+    @Column(nullable = false, columnDefinition = "TEXT")
+    private String permissions = "";
 }

@@ -53,7 +53,7 @@ app:
     # can doi bien CORS_ALLOWED_ORIGINS moi lan doi mang Wi-Fi khi test App Van-Sale ban web.
     # Them *.trycloudflare.com de Web mo qua Cloudflare Tunnel (quick tunnel, link doi moi moi lan
     # chay lai cloudflared) cung goi API duoc - khong thi bi chan CORS, dang nhap khong duoc.
-    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:*,http://127.0.0.1:*,http://192.168.*.*:*,http://10.*.*.*:*,https://*.trycloudflare.com}
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:*,http://127.0.0.1:*,http://192.168.*.*:*,http://10.*.*.*:*,https://*.trycloudflare.com,https://*.vercel.app}
   # Danh sach Cong ty (tenant) - moi Cong ty la 1 bo database vat ly rieng (Web OLTP / DWH / App),
   # cung nam tren 2 MySQL server san co (mysql-oltp chua WEB_* + APP_*, mysql-dw chua DWH_*).
   # Co dinh 3 tenant theo pham vi do an - khong co man hinh them/xoa tenant. Tenant dau tien la mac

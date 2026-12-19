@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Typography, Input, Button, Table, Space, Modal, Form, Popconfirm, message } from 'antd';
-import { EditOutlined, DeleteOutlined } from '@ant-design/icons';
+import { EditOutlined, DeleteOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
+import PermissionsModal from '../../../components/PermissionsModal';
 import TableToolbar from '../../../components/TableToolbar';
 import axiosClient from '../../../api/axiosClient';
-import { hasPermission } from '../../../utils/auth';
+import { hasAnyRole, hasPermission } from '../../../utils/auth';
 
 const { Title } = Typography;
 const { TextArea } = Input;
@@ -15,6 +16,7 @@ export default function RolesPage() {
   const [searchText, setSearchText] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [editingRole, setEditingRole] = useState(null);
+  const [permissionsRole, setPermissionsRole] = useState(null);
   const [form] = Form.useForm();
 
   function loadData() {
@@ -87,6 +89,11 @@ export default function RolesPage() {
               Sửa
             </Button>
           )}
+          {hasAnyRole('ADMIN') && (
+            <Button icon={<SafetyCertificateOutlined />} onClick={() => setPermissionsRole(record)}>
+              Phân quyền
+            </Button>
+          )}
           {hasPermission('system_role:delete') && (
             <Popconfirm title="Xóa vai trò này?" onConfirm={() => handleDelete(record)}>
               <Button icon={<DeleteOutlined />} danger>
@@ -145,6 +152,9 @@ export default function RolesPage() {
           </Form.Item>
         </Form>
       </Modal>
+      {permissionsRole && (
+        <PermissionsModal role={permissionsRole} onClose={() => setPermissionsRole(null)} onSaved={loadData} />
+      )}
     </div>
   );
 }

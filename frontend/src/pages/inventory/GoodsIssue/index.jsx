@@ -7,6 +7,7 @@ import TableToolbar from '../../../components/TableToolbar';
 import axiosClient from '../../../api/axiosClient';
 import { hasPermission } from '../../../utils/auth';
 import { useBranch } from '../../../contexts/BranchContext';
+import useWarehouseDocumentUom from '../../../hooks/useWarehouseDocumentUom';
 
 const { Title, Text } = Typography;
 const { TextArea } = Input;
@@ -45,6 +46,7 @@ export default function GoodsIssuePage() {
   const [detailModalOpen, setDetailModalOpen] = useState(false);
   const [form] = Form.useForm();
   const [detailForm] = Form.useForm();
+  const uom = useWarehouseDocumentUom(detailForm, 'issue');
 
   const warehouseOptions = warehouses
     .filter((w) => !selectedBranchId || w.branch?.id === selectedBranchId || w.id === editingIssue?.warehouse?.id)
@@ -101,7 +103,15 @@ export default function GoodsIssuePage() {
       reason: record.reason,
       remarks: record.remarks,
     });
-    setDetailRows(record.items.map((d) => ({ id: d.id, productId: d.product.id, quantity: d.quantity, batch: d.batch, note: d.note })));
+    setDetailRows(record.items.map((item) => ({
+      id: item.id,
+      productId: item.product.id,
+      uomId: item.uom?.id,
+      uomName: (item.uom || item.product.uomGroup?.baseUom || item.product.inventoryUom)?.name,
+      quantity: item.quantity,
+      batch: item.batch,
+      note: item.note,
+    })));
     setModalOpen(true);
   }
 
@@ -127,14 +137,22 @@ export default function GoodsIssuePage() {
 
   function handleAddDetailRow() {
     detailForm.resetFields();
+    uom.reset();
     setDetailModalOpen(true);
   }
 
+  function closeDetailModal() {
+    uom.reset();
+    setDetailModalOpen(false);
+  }
+
   function handleSubmitDetailRow() {
+    if (uom.loading || uom.error) return;
     detailForm.validateFields().then((values) => {
-      setDetailRows((prev) => [...prev, { id: Date.now(), ...values }]);
-      setDetailModalOpen(false);
-    });
+      const uomName = uom.options.find((option) => option.value === values.uomId)?.label;
+      setDetailRows((prev) => [...prev, { id: Date.now(), ...values, uomName }]);
+      closeDetailModal();
+    }).catch(() => {});
   }
 
   function handleRemoveDetailRow(id) {
@@ -149,7 +167,7 @@ export default function GoodsIssuePage() {
       }
       const payload = {
         ...values,
-        items: detailRows.map((d) => ({ productId: d.productId, quantity: d.quantity, batch: d.batch, note: d.note })),
+        items: detailRows.map((d) => ({ productId: d.productId, uomId: d.uomId, quantity: d.quantity, batch: d.batch, note: d.note })),
       };
       const request = editingIssue
         ? axiosClient.put(`/goods-issues/${editingIssue.id}`, payload)
@@ -163,8 +181,6 @@ export default function GoodsIssuePage() {
         .catch((err) => message.error(err.response?.data?.message || 'Thao tác thất bại'));
     });
   }
-
-  const totalQty = detailRows.reduce((sum, d) => sum + Number(d.quantity || 0), 0);
 
   const columns = [
     { title: 'Số phiếu', dataIndex: 'docNumber', key: 'docNumber' },
@@ -207,8 +223,8 @@ export default function GoodsIssuePage() {
 
   const detailColumns = [
     { title: 'Sản phẩm', key: 'product', render: (_, d) => optionLabel(productOptions, d.productId) },
+    { title: 'ĐVT', key: 'uom', render: (_, item) => item.uomName || '—' },
     { title: 'Số lượng', dataIndex: 'quantity', key: 'quantity' },
-    { title: 'Số lô', dataIndex: 'batch', key: 'batch' },
     { title: 'Ghi chú', dataIndex: 'note', key: 'note' },
     {
       title: '',
@@ -299,41 +315,47 @@ export default function GoodsIssuePage() {
           pagination={false}
           locale={{ emptyText: 'Không có dữ liệu' }}
         />
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 24, marginTop: 12 }}>
-          <Text>
-            Tổng số lượng: <Text strong>{totalQty.toLocaleString('vi-VN')}</Text>
-          </Text>
-        </div>
       </Modal>
 
       <Modal
         title="Thêm dòng hàng xuất"
         open={detailModalOpen}
         onOk={handleSubmitDetailRow}
-        onCancel={() => setDetailModalOpen(false)}
+        onCancel={closeDetailModal}
+        okButtonProps={{ loading: uom.loading, disabled: !!uom.error }}
         okText="Thêm"
         cancelText="Hủy"
         destroyOnHidden
       >
         <Form form={detailForm} layout="vertical">
           <Form.Item label="Sản phẩm" name="productId" rules={[{ required: true, message: 'Sản phẩm không được để trống' }]}>
-            <Select options={productOptions} placeholder="Chọn sản phẩm" />
+            <Select
+              options={productOptions}
+              placeholder="Chọn sản phẩm"
+              showSearch
+              optionFilterProp="label"
+              onChange={(productId) => uom.selectProduct(products.find((product) => product.id === productId))}
+            />
           </Form.Item>
           <Row gutter={16}>
             <Col span={12}>
-              <Form.Item label="Số lượng" name="quantity" rules={[{ required: true, message: 'Số lượng không được để trống' }]}>
-                <InputNumber min={0} style={{ width: '100%' }} />
+              <Form.Item label="ĐVT" name="uomId" rules={[{ required: uom.options.length > 0, message: 'Chọn đơn vị tính' }]}>
+                <Select options={uom.options} placeholder="Chọn ĐVT" loading={uom.loading} disabled={!uom.options.length} />
               </Form.Item>
             </Col>
             <Col span={12}>
-              <Form.Item label="Số lô" name="batch">
-                <Input />
+              <Form.Item label="Số lượng" name="quantity" rules={[
+                { required: true, message: 'Số lượng không được để trống' },
+                { type: 'number', min: 0.001, message: 'Số lượng xuất phải lớn hơn 0' },
+              ]}>
+                <InputNumber min={0.001} precision={3} style={{ width: '100%' }} />
               </Form.Item>
             </Col>
           </Row>
           <Form.Item label="Ghi chú" name="note">
             <Input />
           </Form.Item>
+          {uom.error && <Text type="danger" role="alert">{uom.error}</Text>}
         </Form>
       </Modal>
     </div>

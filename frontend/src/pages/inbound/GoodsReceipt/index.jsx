@@ -7,6 +7,7 @@ import TableToolbar from '../../../components/TableToolbar';
 import axiosClient from '../../../api/axiosClient';
 import { hasPermission } from '../../../utils/auth';
 import { useBranch } from '../../../contexts/BranchContext';
+import useWarehouseDocumentUom from '../../../hooks/useWarehouseDocumentUom';
 
 const { Title, Text } = Typography;
 const { TextArea } = Input;
@@ -18,10 +19,6 @@ const STATUS_FILTER_OPTIONS = [
 
 // Quyen chi tiet (goods_receipt:*) tu he thong phan quyen moi - xem PermissionCatalog o backend.
 
-// Trang nay da noi API that (khong con mock) - xem backend/.../inbound/controller/GoodsReceiptController.java.
-// unit_price tu dong tra theo Bang gia loai PURCHASE (GET /price-lists/lookup?purpose=PURCHASE)
-// khi chon San pham + da chon Kho - khong con fallback ve product.price (da bi xoa cot o V19).
-// Van cho sua tay sau khi dien tu dong, khop hanh vi cua trang Sales Order.
 export default function GoodsReceiptPage() {
   const { selectedBranchId } = useBranch();
   const [receipts, setReceipts] = useState([]);
@@ -37,8 +34,10 @@ export default function GoodsReceiptPage() {
   const [editingReceipt, setEditingReceipt] = useState(null);
   const [detailRows, setDetailRows] = useState([]);
   const [detailModalOpen, setDetailModalOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [form] = Form.useForm();
   const [detailForm] = Form.useForm();
+  const uom = useWarehouseDocumentUom(detailForm, 'receipt');
 
   const supplierOptions = suppliers.map((s) => ({ value: s.id, label: `${s.code} - ${s.name}` }));
   // Loc theo Chi nhanh dang chon o Header - van giu rieng kho cua ban ghi dang sua (neu khac chi
@@ -101,7 +100,7 @@ export default function GoodsReceiptPage() {
   function openCreateModal() {
     setEditingReceipt(null);
     form.resetFields();
-    form.setFieldsValue({ docDate: new Date().toISOString().slice(0, 10) });
+    form.setFieldsValue({ docDate: new Date().toLocaleDateString('sv-SE') });
     setDetailRows([]);
     setModalOpen(true);
   }
@@ -116,7 +115,14 @@ export default function GoodsReceiptPage() {
       warehouseId: record.warehouse?.id,
       remarks: record.remarks,
     });
-    setDetailRows(record.details.map((d) => ({ id: d.id, productId: d.product.id, quantity: d.quantity, unitPrice: d.unitPrice })));
+    setDetailRows(record.details.map((detail) => ({
+      id: detail.id,
+      detailId: detail.id,
+      productId: detail.product.id,
+      uomId: detail.uom?.id,
+      uomName: (detail.uom || detail.product.uomGroup?.baseUom || detail.product.inventoryUom)?.name,
+      quantity: detail.quantity,
+    })));
     setModalOpen(true);
   }
 
@@ -142,30 +148,22 @@ export default function GoodsReceiptPage() {
 
   function handleAddDetailRow() {
     detailForm.resetFields();
+    uom.reset();
     setDetailModalOpen(true);
   }
 
-  function handleProductSelect(productId) {
-    detailForm.setFieldsValue({ unitPrice: undefined });
-    const warehouseId = form.getFieldValue('warehouseId');
-    const date = form.getFieldValue('docDate');
-    axiosClient
-      .get('/price-lists/lookup', { params: { productId, warehouseId, purpose: 'PURCHASE', date } })
-      .then(({ data }) => {
-        if (data.data != null) {
-          detailForm.setFieldsValue({ unitPrice: data.data });
-        }
-      })
-      .catch((err) => {
-        message.error(err.response?.data?.message || 'Không tra được giá mua cho sản phẩm này - vui lòng nhập tay hoặc cấu hình bảng giá');
-      });
+  function closeDetailModal() {
+    uom.reset();
+    setDetailModalOpen(false);
   }
 
   function handleSubmitDetailRow() {
+    if (uom.loading || uom.error) return;
     detailForm.validateFields().then((values) => {
-      setDetailRows((prev) => [...prev, { id: Date.now(), ...values }]);
-      setDetailModalOpen(false);
-    });
+      const uomName = uom.options.find((option) => option.value === values.uomId)?.label;
+      setDetailRows((prev) => [...prev, { id: Date.now(), ...values, uomName }]);
+      closeDetailModal();
+    }).catch(() => {});
   }
 
   function handleRemoveDetailRow(id) {
@@ -178,9 +176,12 @@ export default function GoodsReceiptPage() {
         message.error('Phiếu nhập phải có ít nhất 1 dòng sản phẩm');
         return;
       }
+      setSaving(true);
       const payload = {
         ...values,
-        details: detailRows.map((d) => ({ productId: d.productId, quantity: d.quantity, unitPrice: d.unitPrice })),
+        details: detailRows.map((detail) => ({
+          id: detail.detailId, productId: detail.productId, uomId: detail.uomId, quantity: detail.quantity,
+        })),
       };
       const request = editingReceipt
         ? axiosClient.put(`/goods-receipts/${editingReceipt.id}`, payload)
@@ -191,12 +192,10 @@ export default function GoodsReceiptPage() {
           setModalOpen(false);
           loadReceipts(editingReceipt ? {} : { resetToFirstPage: true });
         })
-        .catch((err) => message.error(err.response?.data?.message || 'Thao tác thất bại'));
-    });
+        .catch((err) => message.error(err.response?.data?.message || 'Thao tác thất bại'))
+        .finally(() => setSaving(false));
+    }).catch(() => {});
   }
-
-  const totalQty = detailRows.reduce((sum, d) => sum + Number(d.quantity || 0), 0);
-  const totalAmount = detailRows.reduce((sum, d) => sum + Number(d.quantity || 0) * Number(d.unitPrice || 0), 0);
 
   const columns = [
     { title: 'Số phiếu', dataIndex: 'docNumber', key: 'docNumber' },
@@ -248,13 +247,8 @@ export default function GoodsReceiptPage() {
 
   const detailColumns = [
     { title: 'Sản phẩm', key: 'product', render: (_, d) => optionLabel(productOptions, d.productId) },
+    { title: 'ĐVT', key: 'uom', render: (_, d) => d.uomName || '—' },
     { title: 'Số lượng', dataIndex: 'quantity', key: 'quantity' },
-    { title: 'Đơn giá', dataIndex: 'unitPrice', key: 'unitPrice', render: (v) => v?.toLocaleString('vi-VN') + ' đ' },
-    {
-      title: 'Thành tiền',
-      key: 'amount',
-      render: (_, d) => (d.quantity * d.unitPrice).toLocaleString('vi-VN') + ' đ',
-    },
     {
       title: '',
       key: 'actions',
@@ -267,13 +261,13 @@ export default function GoodsReceiptPage() {
 
   return (
     <div>
-      <Title level={3}>Quản lý nhập hàng</Title>
+      <Title level={3}>Phiếu nhập kho</Title>
       <TableToolbar
         searchValue={searchText}
         onSearchChange={setSearchText}
         searchPlaceholder="Tìm theo số phiếu hoặc nhà cung cấp..."
         onAdd={hasPermission('goods_receipt:create') ? openCreateModal : undefined}
-        addTooltip="Thêm phiếu nhập"
+        addTooltip="Thêm phiếu nhập kho"
         onReload={() => {
           setSearchText('');
           setDebouncedSearch('');
@@ -300,9 +294,10 @@ export default function GoodsReceiptPage() {
       />
 
       <Modal
-        title={editingReceipt ? `Sửa phiếu nhập ${editingReceipt.docNumber}` : 'Thêm phiếu nhập'}
+        title={editingReceipt ? `Sửa phiếu nhập kho ${editingReceipt.docNumber}` : 'Thêm phiếu nhập kho'}
         open={modalOpen}
         onOk={handleSubmit}
+        confirmLoading={saving}
         onCancel={() => setModalOpen(false)}
         okText="Lưu"
         cancelText="Hủy"
@@ -332,7 +327,7 @@ export default function GoodsReceiptPage() {
               </Form.Item>
             </Col>
             <Col span={8}>
-              <Form.Item label="Kho" name="warehouseId" rules={[{ required: true, message: 'Kho không được để trống' }]}>
+              <Form.Item label="Kho nhập" name="warehouseId" rules={[{ required: true, message: 'Kho nhập không được để trống' }]}>
                 <Select options={warehouseOptions} placeholder="Chọn kho" />
               </Form.Item>
             </Col>
@@ -358,21 +353,14 @@ export default function GoodsReceiptPage() {
           pagination={false}
           locale={{ emptyText: 'Không có dữ liệu' }}
         />
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 24, marginTop: 12 }}>
-          <Text>
-            Tổng số lượng: <Text strong>{totalQty.toLocaleString('vi-VN')}</Text>
-          </Text>
-          <Text>
-            Tổng tiền: <Text strong>{totalAmount.toLocaleString('vi-VN')} đ</Text>
-          </Text>
-        </div>
       </Modal>
 
       <Modal
         title="Thêm dòng hàng nhập"
         open={detailModalOpen}
         onOk={handleSubmitDetailRow}
-        onCancel={() => setDetailModalOpen(false)}
+        onCancel={closeDetailModal}
+        okButtonProps={{ loading: uom.loading, disabled: !!uom.error }}
         okText="Thêm"
         cancelText="Hủy"
         destroyOnHidden
@@ -386,29 +374,24 @@ export default function GoodsReceiptPage() {
             <Select
               options={productOptions}
               placeholder="Chọn sản phẩm"
-              onChange={handleProductSelect}
+              showSearch
+              optionFilterProp="label"
+              onChange={(productId) => uom.selectProduct(products.find((product) => product.id === productId))}
             />
           </Form.Item>
           <Row gutter={16}>
             <Col span={12}>
-              <Form.Item
-                label="Số lượng"
-                name="quantity"
-                rules={[{ required: true, message: 'Số lượng không được để trống' }]}
-              >
-                <InputNumber min={0} style={{ width: '100%' }} />
+              <Form.Item label="ĐVT" name="uomId" rules={[{ required: uom.options.length > 0, message: 'Chọn đơn vị tính' }]}>
+                <Select options={uom.options} placeholder="Chọn ĐVT" loading={uom.loading} disabled={!uom.options.length} />
               </Form.Item>
             </Col>
             <Col span={12}>
-              <Form.Item
-                label="Đơn giá"
-                name="unitPrice"
-                rules={[{ required: true, message: 'Đơn giá không được để trống' }]}
-              >
-                <InputNumber min={0} step={1000} style={{ width: '100%' }} formatter={(v) => `${v}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')} />
+              <Form.Item label="Số lượng" name="quantity" rules={[{ required: true, message: 'Số lượng không được để trống' }]}>
+                <InputNumber min={0} style={{ width: '100%' }} />
               </Form.Item>
             </Col>
           </Row>
+          {uom.error && <Text type="danger" role="alert">{uom.error}</Text>}
         </Form>
       </Modal>
     </div>

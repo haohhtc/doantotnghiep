@@ -25,6 +25,7 @@ import com.erpqlkho.backend.user.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -109,21 +110,14 @@ public class DeliveryOrderService {
     // V49: 1 Don hang ban co the tao NHIEU Don giao hang (giao nhieu dot) - khong con chan "da co
     // DGH roi" nhu truoc, thay bang kiem tra TUNG DONG khong duoc vuot qua so luong CON LAI chua
     // giao (= da dat - tong da giao o cac dot truoc, cong don tren moi don vi co so).
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public DeliveryOrder create(DeliveryOrderDto dto) {
         SalesOrder salesOrder = findSalesOrder(dto.getSalesOrderId());
         if (!"CONFIRMED".equals(salesOrder.getStatus())) {
             throw ApiException.conflict("Chi tao duoc Don giao hang tu Don hang ban da duyet (CONFIRMED)");
         }
 
-        DeliveryOrder order = new DeliveryOrder();
-        order.setDocNumber(resolveDocNumber(dto.getDocNumber()));
-        order.setDocDate(dto.getDocDate() != null ? dto.getDocDate() : LocalDate.now());
-        order.setSalesOrder(salesOrder);
-        order.setWarehouse(dto.getWarehouseId() != null ? findWarehouse(dto.getWarehouseId()) : salesOrder.getWarehouse());
-        order.setRemarks(dto.getRemarks());
-        order.setStatus("DRAFT");
-        order.setCreatedBy(currentUser());
+        DeliveryOrder order = newDraft(salesOrder, dto);
 
         List<DeliveryOrderItem> items = new ArrayList<>();
         if (dto.getItems() != null && !dto.getItems().isEmpty()) {
@@ -150,6 +144,33 @@ public class DeliveryOrderService {
         order.getItems().addAll(items);
 
         return deliveryOrderRepository.save(order);
+    }
+
+    void createInitialDraft(SalesOrder salesOrder) {
+        DeliveryOrder order = newDraft(salesOrder, new DeliveryOrderDto());
+        for (SalesOrderDetail detail : salesOrder.getDetails()) {
+            DeliveryOrderItem item = new DeliveryOrderItem();
+            item.setDeliveryOrder(order);
+            item.setProduct(detail.getProduct());
+            item.setUom(detail.getUom());
+            item.setQuantity(detail.getQuantity());
+            item.setBaseQuantity(detail.getUom() == null ? detail.getQuantity() : detail.getBaseQuantity());
+            order.getItems().add(item);
+        }
+        assertWithinRemaining(salesOrder, order.getItems(), null);
+        deliveryOrderRepository.save(order);
+    }
+
+    private DeliveryOrder newDraft(SalesOrder salesOrder, DeliveryOrderDto dto) {
+        DeliveryOrder order = new DeliveryOrder();
+        order.setDocNumber(resolveDocNumber(dto.getDocNumber()));
+        order.setDocDate(dto.getDocDate() != null ? dto.getDocDate() : LocalDate.now());
+        order.setSalesOrder(salesOrder);
+        order.setWarehouse(dto.getWarehouseId() != null ? findWarehouse(dto.getWarehouseId()) : salesOrder.getWarehouse());
+        order.setRemarks(dto.getRemarks());
+        order.setStatus("DRAFT");
+        order.setCreatedBy(currentUser());
+        return order;
     }
 
     // Tong so luong (don vi co so) con lai chua giao cua 1 san pham trong 1 don hang = tong da dat
@@ -193,8 +214,8 @@ public class DeliveryOrderService {
 
     @Transactional
     public DeliveryOrder update(Long id, DeliveryOrderDto dto) {
-        DeliveryOrder order = findById(id);
-        requireDraft(order);
+        DeliveryOrder order = findByIdForUpdate(id);
+        requireUnshippedDraft(order);
 
         if (dto.getDocDate() != null) order.setDocDate(dto.getDocDate());
         if (dto.getWarehouseId() != null) order.setWarehouse(findWarehouse(dto.getWarehouseId()));
@@ -234,89 +255,86 @@ public class DeliveryOrderService {
 
     @Transactional
     public void delete(Long id) {
-        DeliveryOrder order = findById(id);
-        requireDraft(order);
+        DeliveryOrder order = findByIdForUpdate(id);
+        requireUnshippedDraft(order);
         deliveryOrderRepository.delete(order);
     }
 
-    // Xac nhan giao hang - chuyen hang Main -> Van theo dung so luong giao thuc te cua tung dong (base_quantity),
-    // chan neu Kho Main khong du ton thuc te.
     @Transactional
     public DeliveryOrder confirm(Long id) {
-        DeliveryOrder order = findById(id);
+        DeliveryOrder order = findByIdForUpdate(id);
         requireDraft(order);
-
-        // Mo hinh 2 tang (V38): hang chuyen tu kho xuat (Main) sang Kho Van cua CUNG chi nhanh - Main giam
-        // ton thuc te (cung luc "Da dat hang" cua don het tinh vi Don giao hang da CLOSED), Van tang. Ton
-        // thuc te chi giam han o Kho Van khi xuat Hoa don. Don xuat thang tu Kho Van thi hang da nam san
-        // o do, khong chuyen kho.
-        //
-        // RE-CONFIRM sau khi Huy Hoa don (InvoiceService.cancel() dua DO nay ve DRAFT nhung KHONG xoa
-        // vanWarehouse - hang that su van dang nam o Van, chua tung chuyen nguoc ve Main): neu
-        // vanWarehouse DA CO SAN (!= null) tuc la lan Xac nhan truoc do da chuyen kho that roi, KHONG
-        // duoc chuyen kho lan 2 (se tru/cong trung) - chi can mo lai trang thai CLOSED de xuat hoa don
-        // lai duoc. Chi chuyen kho that khi day la lan Xac nhan DAU TIEN (vanWarehouse con null).
-        Warehouse source = order.getWarehouse();
-        Warehouse van = resolveVanWarehouse(source);
-        boolean alreadyMoved = order.getVanWarehouse() != null;
-        if (!"VAN".equals(source.getWarehouseType()) && !alreadyMoved) {
-            for (DeliveryOrderItem item : order.getItems()) {
-                stockService.assertSufficientStock(item.getProduct(), source, item.getBaseQuantity());
-            }
-            for (DeliveryOrderItem item : order.getItems()) {
-                stockService.decrease(item.getProduct(), source, item.getBaseQuantity(), "DELIVERY_ORDER", order.getId());
-                stockService.increase(item.getProduct(), van, item.getBaseQuantity(), "DELIVERY_ORDER", order.getId());
-            }
-        }
-        order.setVanWarehouse(van);
+        issueFromSource(order);
 
         order.setStatus("CLOSED");
         order.setConfirmedBy(currentUser());
         return deliveryOrderRepository.save(order);
     }
 
-    // Huy Don giao hang (V49: khong con dung gi den trang thai Don hang ban - don co the con cac
-    // dot giao khac, hoac tao dot giao moi cho phan vua huy bat cu luc nao, khong can "mo lai cho
-    // xac nhan" nua). Chan neu CHINH dot giao nay (khong phai ca don hang) da co Hoa don dang hieu
-    // luc - phai huy Hoa don do truoc (xem InvoiceService.cancel()). Neu DO dang CLOSED (da xac
-    // nhan giao, da chuyen kho Main->Van) thi dao lai dung so da chuyen truoc khi huy.
-    @Transactional
+    private void issueFromSource(DeliveryOrder order) {
+        if (order.isSourceStockIssued() || order.getVanWarehouse() != null) {
+            return;
+        }
+        Warehouse source = order.getWarehouse();
+        for (DeliveryOrderItem item : order.getItems()) {
+            stockService.decrease(item.getProduct(), source, item.getBaseQuantity(), "DELIVERY_ORDER", order.getId());
+        }
+        order.setSourceStockIssued(true);
+    }
+
+    // Huy dot giao va mo lai don ban sau khi huy dot giao cuoi cung.
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public DeliveryOrder cancel(Long id) {
-        DeliveryOrder order = findById(id);
+        DeliveryOrder order = findByIdForUpdate(id);
         if ("CANCELLED".equals(order.getStatus())) {
             throw ApiException.conflict("Don giao hang da bi huy roi");
         }
+        SalesOrder salesOrder = findSalesOrder(order.getSalesOrder().getId());
+        Long salesOrderId = salesOrder.getId();
         List<Invoice> activeInvoices = invoiceRepository.findByDeliveryOrderIdAndStatusNot(order.getId(), "CANCELLED");
         if (!activeInvoices.isEmpty()) {
             throw ApiException.conflict("Dot giao hang nay da co Hoa don (" + activeInvoices.get(0).getInvoiceNumber()
                     + ") - phai huy (het) Hoa don truoc khi huy Don giao hang");
         }
 
-        // Dung "vanWarehouse != null" (khong phai status==CLOSED) de biet hang co dang that su nam o
-        // Van hay khong - vi sau khi Huy Hoa don, DO co the dang DRAFT nhung vanWarehouse VAN CON (xem
-        // InvoiceService.cancel()), tuc hang van nam o Van, phai hoan kho dung cach du dang o trang
-        // thai nao.
+        if (invoiceRepository.existsBySalesOrderIdAndDeliveryOrderIsNullAndStatusNot(salesOrderId, "CANCELLED")
+                && deliveryOrderRepository.findFirstBySalesOrderIdAndStatusNotOrderByIdAsc(salesOrderId, "CANCELLED")
+                        .filter(first -> first.getId().equals(id)).isPresent()) {
+            throw ApiException.conflict("Dot giao hang nay co hoa don cu dang hieu luc - phai huy hoa don truoc");
+        }
+
         Warehouse source = order.getWarehouse();
-        Warehouse van = order.getVanWarehouse();
-        if (!"VAN".equals(source.getWarehouseType()) && van != null) {
+        Warehouse legacyVan = order.getVanWarehouse();
+        if (order.isSourceStockIssued()) {
             for (DeliveryOrderItem item : order.getItems()) {
-                stockService.decrease(item.getProduct(), van, item.getBaseQuantity(), "DELIVERY_ORDER_CANCEL", order.getId());
+                stockService.increase(item.getProduct(), source, item.getBaseQuantity(), "DELIVERY_ORDER_CANCEL", order.getId());
+            }
+            order.setSourceStockIssued(false);
+        } else if (legacyVan != null && !source.getId().equals(legacyVan.getId())) {
+            for (DeliveryOrderItem item : order.getItems()) {
+                stockService.decrease(item.getProduct(), legacyVan, item.getBaseQuantity(), "DELIVERY_ORDER_CANCEL", order.getId());
                 stockService.increase(item.getProduct(), source, item.getBaseQuantity(), "DELIVERY_ORDER_CANCEL", order.getId());
             }
             order.setVanWarehouse(null);
         }
 
         order.setStatus("CANCELLED");
-        return deliveryOrderRepository.save(order);
+        DeliveryOrder cancelled = deliveryOrderRepository.save(order);
+        if ("CONFIRMED".equals(salesOrder.getStatus())
+                && !deliveryOrderRepository.existsBySalesOrderIdAndStatusNot(salesOrderId, "CANCELLED")
+                && !invoiceRepository.existsBySalesOrderIdAndStatusNot(salesOrderId, "CANCELLED")) {
+            salesOrder.setStatus("PENDING");
+            salesOrder.setConfirmedBy(null);
+            salesOrderRepository.save(salesOrder);
+        }
+        return cancelled;
     }
 
-    private Warehouse resolveVanWarehouse(Warehouse source) {
-        if ("VAN".equals(source.getWarehouseType())) return source;
-        if (source.getBranch() == null) {
-            throw ApiException.conflict("Kho " + source.getCode() + " chua thuoc chi nhanh nao nen khong xac dinh duoc Kho xe tai nhan hang");
+    private void requireUnshippedDraft(DeliveryOrder order) {
+        requireDraft(order);
+        if (order.isSourceStockIssued() || order.getVanWarehouse() != null) {
+            throw ApiException.conflict("Hang da xuat kho. Hay huy don giao hang de hoan kho truoc.");
         }
-        return warehouseRepository.findFirstByBranchIdAndWarehouseType(source.getBranch().getId(), "VAN")
-                .orElseThrow(() -> ApiException.conflict("Chi nhanh " + source.getBranch().getCode() + " chua co Kho xe tai (Van) de nhan hang giao"));
     }
 
     private void requireDraft(DeliveryOrder order) {
@@ -335,8 +353,13 @@ public class DeliveryOrderService {
         return numberingConfigService.nextNumber("DELIVERY_ORDER");
     }
 
+    private DeliveryOrder findByIdForUpdate(Long id) {
+        return deliveryOrderRepository.findForUpdateById(id)
+                .orElseThrow(() -> ApiException.notFound("Khong tim thay don giao hang id=" + id));
+    }
+
     private SalesOrder findSalesOrder(Long id) {
-        return salesOrderRepository.findById(id)
+        return salesOrderRepository.findForUpdateById(id)
                 .orElseThrow(() -> ApiException.notFound("Khong tim thay don hang id=" + id));
     }
 

@@ -98,12 +98,12 @@ public class DeliveryOrderController {
 
     @PostMapping("/{id}/confirm")
     public ApiResponse<DeliveryOrder> confirm(@PathVariable Long id) {
-        return ApiResponse.ok("Da xac nhan giao hang - hang da chuyen sang Kho xe tai", deliveryOrderService.confirm(id));
+        return ApiResponse.ok("Da xac nhan giao hang", deliveryOrderService.confirm(id));
     }
 
     @PostMapping("/{id}/cancel")
     public ApiResponse<DeliveryOrder> cancel(@PathVariable Long id) {
-        return ApiResponse.ok("Da huy don giao hang - mo lai Don hang ban", deliveryOrderService.cancel(id));
+        return ApiResponse.ok("Da huy don giao hang", deliveryOrderService.cancel(id));
     }
 
     @DeleteMapping("/{id}")

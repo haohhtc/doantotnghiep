@@ -2,6 +2,8 @@ package com.erpqlkho.backend.inventory.service;
 
 import com.erpqlkho.backend.category.product.entity.Product;
 import com.erpqlkho.backend.category.product.repository.ProductRepository;
+import com.erpqlkho.backend.category.uom.entity.Uom;
+import com.erpqlkho.backend.category.uomgroup.service.UomConversionService;
 import com.erpqlkho.backend.category.warehouse.entity.Warehouse;
 import com.erpqlkho.backend.category.warehouse.repository.WarehouseRepository;
 import com.erpqlkho.backend.common.exception.ApiException;
@@ -19,6 +21,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -36,6 +39,7 @@ public class GoodsIssueService {
     private final ProductRepository productRepository;
     private final UserRepository userRepository;
     private final StockService stockService;
+    private final UomConversionService uomConversionService;
     private final NumberingConfigService numberingConfigService;
     private final PrintedNoteRepository printedNoteRepository;
 
@@ -85,28 +89,28 @@ public class GoodsIssueService {
 
     @Transactional
     public GoodsIssue update(Long id, GoodsIssueDto dto) {
-        GoodsIssue issue = findById(id);
-        requireDraft(issue);
+        GoodsIssue issue = lockDraft(id);
         applyDto(issue, dto);
         return goodsIssueRepository.save(issue);
     }
 
     @Transactional
     public void delete(Long id) {
-        GoodsIssue issue = findById(id);
-        requireDraft(issue);
+        GoodsIssue issue = lockDraft(id);
         goodsIssueRepository.delete(issue);
     }
 
     // Xac nhan phieu xuat - tru ton kho + ghi stock_transaction cho tung dong (chan neu khong du ton).
     @Transactional
     public GoodsIssue confirm(Long id) {
-        GoodsIssue issue = findById(id);
-        requireDraft(issue);
+        GoodsIssue issue = lockDraft(id);
 
         for (GoodsIssueItem item : issue.getItems()) {
-            stockService.decrease(item.getProduct(), issue.getWarehouse(), item.getQuantity(),
-                    "GOODS_ISSUE", issue.getId());
+            BigDecimal baseQuantity = item.getBaseQuantity() != null ? item.getBaseQuantity() : item.getQuantity();
+            if (baseQuantity.signum() <= 0) {
+                throw new ApiException("Số lượng xuất quy đổi phải lớn hơn 0 cho sản phẩm " + item.getProduct().getCode());
+            }
+            stockService.decrease(item.getProduct(), issue.getWarehouse(), baseQuantity, "GOODS_ISSUE", issue.getId());
         }
 
         issue.setStatus("CLOSED");
@@ -125,8 +129,16 @@ public class GoodsIssueService {
         for (GoodsIssueDto.ItemDto itemDto : dto.getItems()) {
             GoodsIssueItem item = new GoodsIssueItem();
             item.setGoodsIssue(issue);
-            item.setProduct(findProduct(itemDto.getProductId()));
+            Product product = findProduct(itemDto.getProductId());
+            Uom uom = uomConversionService.findUom(itemDto.getUomId());
+            BigDecimal baseQuantity = uomConversionService.toBase(product, uom, itemDto.getQuantity());
+            if (baseQuantity.signum() <= 0) {
+                throw new ApiException("Số lượng xuất quy đổi phải lớn hơn 0 cho sản phẩm " + product.getCode());
+            }
+            item.setProduct(product);
             item.setQuantity(itemDto.getQuantity());
+            item.setUom(uom);
+            item.setBaseQuantity(baseQuantity);
             item.setBatch(itemDto.getBatch());
             item.setNote(itemDto.getNote());
             items.add(item);
@@ -134,10 +146,13 @@ public class GoodsIssueService {
         issue.getItems().addAll(items);
     }
 
-    private void requireDraft(GoodsIssue issue) {
+    private GoodsIssue lockDraft(Long id) {
+        GoodsIssue issue = goodsIssueRepository.findLockedById(id)
+                .orElseThrow(() -> ApiException.notFound("Khong tim thay phieu xuat id=" + id));
         if (!"DRAFT".equals(issue.getStatus())) {
             throw ApiException.conflict("Phieu xuat da dong, khong the sua/xoa");
         }
+        return issue;
     }
 
     private String resolveDocNumber(String docNumber) {

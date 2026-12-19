@@ -1,17 +1,23 @@
 package com.erpqlkho.backend.inventory.repository;
 
 import com.erpqlkho.backend.inventory.entity.GoodsIssue;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Optional;
 
 public interface GoodsIssueRepository extends JpaRepository<GoodsIssue, Long> {
     boolean existsByDocNumber(String docNumber);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<GoodsIssue> findLockedById(Long id);
 
     // Dung cho man hinh "Phieu in nhanh" (/sales/printed-note, Doc Type = Phieu xuat kho tong hop) -
     // loc server-side theo khoang Ngay chung tu (docDate) + Ly do xuat + Trang thai in, tranh tai

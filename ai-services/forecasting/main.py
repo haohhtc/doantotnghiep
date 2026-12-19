@@ -13,6 +13,9 @@
 #     nhieu so 0) -> fallback ve trung binh truot 28 ngay gan nhat nhan he so mua vu theo thu
 #     trong tuan (tu tinh tu lich su, khong phai tham so co dinh).
 # Chay thu: uvicorn main:app --reload --port 8001
+import os
+import threading
+import time
 import warnings
 from datetime import date, timedelta
 
@@ -24,7 +27,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text as sql_text
 from statsmodels.tsa.holtwinters import ExponentialSmoothing
 
-from db import get_dw_engine, install_tenant_middleware, resolve_branch
+from db import current_tenant, get_dw_engine, install_tenant_middleware, resolve_branch
 
 app = FastAPI(title="ERPQLKHO AI Forecasting", version="1.0")
 install_tenant_middleware(app)
@@ -46,6 +49,11 @@ MIN_HISTORY_DAYS = 14
 SEASONAL_PERIOD = 7
 MOVING_AVG_WINDOW = 28
 
+CACHE_TTL_SECS = int(os.getenv("FORECAST_CACHE_TTL_SECS", "600"))
+_forecast_cache: dict = {}
+_key_locks: dict = {}
+_cache_guard = threading.Lock()
+
 
 class ForecastRequest(BaseModel):
     productId: int
@@ -56,7 +64,8 @@ class ForecastRequest(BaseModel):
 
 
 def _daily_series(engine, product_code: str, branch_code: str | None = None) -> pd.Series:
-    """Tong so luong ban THEO NGAY cua 1 san pham, dap day ca ngay khong co don (=0) de co chuoi
+    """Tong so luong ban THEO NGAY cua 1 san pham - theo DVT GOC (base_quantity, cung don vi voi ton
+    kho de Stock Risk so sanh duoc), dap day ca ngay khong co don (=0) de co chuoi
     thoi gian lien tuc - bat buoc cho Holt-Winters (khong chap nhan chuoi bi thieu ngay)."""
     where_branch = ""
     params = {"pc": product_code}
@@ -65,7 +74,7 @@ def _daily_series(engine, product_code: str, branch_code: str | None = None) -> 
                         "WHERE branch_code = :bc)")
         params["bc"] = branch_code
     sql = f"""
-        SELECT so_order_date AS d, SUM(quantity) AS qty
+        SELECT so_order_date AS d, SUM(COALESCE(base_quantity, quantity)) AS qty
         FROM fact_sellout WHERE product_code = :pc{where_branch}
         GROUP BY so_order_date ORDER BY d
     """
@@ -158,12 +167,25 @@ def forecast(req: ForecastRequest, request: Request):
         raise HTTPException(404, f"Khong tim thay san pham id={req.productId} trong Data Warehouse")
     product_code = row[0]
 
-    series = _daily_series(engine, product_code, branch_code)
-    preds = _forecast_series(series, req.horizonDays)
+    # Cache: lich su ban (fact_sellout) chi doi sau moi lan chay ETL, nen cung 1 (cong ty, san pham,
+    # chi nhanh, so ngay) trong CACHE_TTL_SECS tra lai ket qua cu thay vi fit lai Holt-Winters. Khoa
+    # rieng tung key: nhieu request trung nhau den cung luc (trang Home goi nhieu widget) chi tinh 1 lan.
+    key = (current_tenant.get(), req.productId, branch_code, req.horizonDays)
+    with _cache_guard:
+        lock = _key_locks.setdefault(key, threading.Lock())
+    with lock:
+        hit = _forecast_cache.get(key)
+        if hit and time.monotonic() - hit[0] < CACHE_TTL_SECS:
+            return hit[1]
 
-    last_date = series.index[-1].date() if len(series) else date.today()
-    predictions = [
-        {"date": str(last_date + timedelta(days=i + 1)), "quantity": round(float(q), 2)}
-        for i, q in enumerate(preds)
-    ]
-    return {"productId": req.productId, "branchCode": branch_code, "predictions": predictions}
+        series = _daily_series(engine, product_code, branch_code)
+        preds = _forecast_series(series, req.horizonDays)
+
+        last_date = series.index[-1].date() if len(series) else date.today()
+        predictions = [
+            {"date": str(last_date + timedelta(days=i + 1)), "quantity": round(float(q), 2)}
+            for i, q in enumerate(preds)
+        ]
+        result = {"productId": req.productId, "branchCode": branch_code, "predictions": predictions}
+        _forecast_cache[key] = (time.monotonic(), result)
+        return result

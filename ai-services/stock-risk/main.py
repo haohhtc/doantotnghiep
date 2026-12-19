@@ -90,7 +90,9 @@ async def _forecast_demand(client: httpx.AsyncClient, product_id: int, branch_co
             # chuyen tiep token nguoi dung de Forecasting tu kiem tra quyen.
             json={"productId": product_id, "horizonDays": RISK_HORIZON_DAYS, "branchCode": branch_code},
             headers={"X-Tenant": current_tenant.get(), "Authorization": authorization or ""},
-            timeout=10.0,
+            # 25s (duoi muc 30s cua circuit breaker o Gateway): trang Home goi nhieu widget cung luc
+            # -> hang chuc lan fit Holt-Winters dong thoi, may yeu de vuot 10s roi bao 503 oan.
+            timeout=25.0,
         )
         resp.raise_for_status()
         predictions = resp.json()["predictions"]
