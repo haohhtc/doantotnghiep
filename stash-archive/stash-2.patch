@@ -1,0 +1,1032 @@
+﻿diff --git a/ai-services/reports/main.py b/ai-services/reports/main.py
+index 13416612..8b70d45b 100644
+--- a/ai-services/reports/main.py
++++ b/ai-services/reports/main.py
+@@ -7,6 +7,8 @@ from fastapi import FastAPI
+ from fastapi.middleware.cors import CORSMiddleware
+ import pymysql
+ import pymysql.cursors
++import datetime as dt
++from decimal import Decimal
+ 
+ app = FastAPI(title="Report Data API", version="1.0.0")
+ 
+@@ -25,18 +27,46 @@ DW_CONFIG = dict(
+     cursorclass=pymysql.cursors.DictCursor,
+ )
+ 
++OLTP_CONFIG = dict(
++    host="localhost", port=3306,
++    user="erp_user", password="erp_password",
++    database="erp_qlkho_oltp",
++    charset="utf8mb4",
++    cursorclass=pymysql.cursors.DictCursor,
++)
+ 
+-from decimal import Decimal
+ 
+ def _to_json(row):
+-    """Chuyen Decimal -> float de FastAPI co the serialize."""
+-    return {k: float(v) if isinstance(v, Decimal) else v for k, v in row.items()}
++    out = {}
++    for k, v in row.items():
++        if isinstance(v, Decimal):
++            out[k] = float(v)
++        elif isinstance(v, (dt.date, dt.datetime)):
++            out[k] = v.isoformat()
++        else:
++            out[k] = v
++    return out
+ 
+ def query(sql, params=None):
+     conn = pymysql.connect(**DW_CONFIG)
+     try:
+         with conn.cursor() as cur:
+-            cur.execute(sql, params or ())
++            if params:
++                cur.execute(sql, params)
++            else:
++                cur.execute(sql)
++            return [_to_json(r) for r in cur.fetchall()]
++    finally:
++        conn.close()
++
++def query_oltp(sql, params=None):
++    conn = pymysql.connect(**OLTP_CONFIG)
++    try:
++        with conn.cursor() as cur:
++            if params:
++                cur.execute(sql, params)
++            else:
++                cur.execute(sql)
+             return [_to_json(r) for r in cur.fetchall()]
+     finally:
+         conn.close()
+@@ -164,6 +194,51 @@ def inventory_report():
+     }
+ 
+ 
++# BC BAN HANG REALTIME (PIVOT/CUBE) - lay truc tiep tu OLTP
++@app.get("/reports/pivot/sales")
++def pivot_sales():
++    rows = query_oltp("""
++        SELECT
++            DATE_FORMAT(so.doc_date, '%Y-%m') AS `Thang`,
++            YEAR(so.doc_date)                  AS `Nam`,
++            so.doc_date                        AS `Ngay dat hang`,
++            CASE so.status
++                WHEN 'PENDING'   THEN 'Cho xu ly'
++                WHEN 'CONFIRMED' THEN 'Da xac nhan'
++                WHEN 'CLOSED'    THEN 'Hoan thanh'
++                ELSE so.status
++            END                                AS `Trang thai DH`,
++            p.code                             AS `Ma san pham`,
++            p.name                             AS `Ten san pham`,
++            pc.name                            AS `Danh muc`,
++            COALESCE(ppc.name, pc.name)        AS `Danh muc cha`,
++            c.code                             AS `Ma khach hang`,
++            c.name                             AS `Ten khach hang`,
++            COALESCE(ch.name, '')              AS `Kenh ban`,
++            COALESCE(b.name, '')               AS `Chi nhanh NPP`,
++            COALESCE(sp.full_name, '')         AS `Nhan vien ban hang`,
++            w.name                             AS `Kho xuat`,
++            CAST(sod.quantity   AS DECIMAL(18,2)) AS `So luong`,
++            CAST(sod.unit_price AS DECIMAL(18,2)) AS `Don gia`,
++            CAST(sod.amount     AS DECIMAL(18,2)) AS `Doanh so`,
++            CAST(sod.amount * (1 + COALESCE(tg.rate_percent,0)/100) AS DECIMAL(18,2)) AS `Doanh so sau thue`
++        FROM sales_order so
++        JOIN sales_order_detail sod ON sod.sales_order_id = so.id
++        JOIN product p              ON p.id = sod.product_id
++        JOIN product_category pc    ON pc.id = p.category_id
++        LEFT JOIN product_category ppc ON ppc.id = pc.parent_id
++        JOIN customer c             ON c.id = so.customer_id
++        LEFT JOIN customer_channel ch ON ch.id = c.channel_id
++        JOIN warehouse w            ON w.id = so.warehouse_id
++        LEFT JOIN branch b          ON b.id = w.branch_id
++        LEFT JOIN employee sp       ON sp.id = so.salesman_id
++        LEFT JOIN tax_group tg      ON tg.id = p.sale_tax_group_id
++        WHERE so.status != 'CANCELLED'
++        ORDER BY so.doc_date DESC
++    """)
++    return {"rows": rows, "count": len(rows)}
++
++
+ if __name__ == "__main__":
+     import uvicorn
+     uvicorn.run(app, host="0.0.0.0", port=8005)
+diff --git a/frontend/package-lock.json b/frontend/package-lock.json
+index 72a208b1..461c3df5 100644
+--- a/frontend/package-lock.json
++++ b/frontend/package-lock.json
+@@ -14,6 +14,7 @@
+         "axios": "^1.7.7",
+         "react": "^18.3.1",
+         "react-dom": "^18.3.1",
++        "react-pivottable": "^0.11.0",
+         "react-router-dom": "^6.26.2",
+         "recharts": "^3.10.1",
+         "sockjs-client": "^1.6.1"
+@@ -2353,6 +2354,15 @@
+         "url": "https://opencollective.com/immer"
+       }
+     },
++    "node_modules/immutability-helper": {
++      "version": "2.9.1",
++      "resolved": "https://registry.npmjs.org/immutability-helper/-/immutability-helper-2.9.1.tgz",
++      "integrity": "sha512-r/RmRG8xO06s/k+PIaif2r5rGc3j4Yhc01jSBfwPCXDLYZwp/yxralI37Df1mwmuzcCsen/E/ITKcTEvc1PQmQ==",
++      "license": "MIT",
++      "dependencies": {
++        "invariant": "^2.2.0"
++      }
++    },
+     "node_modules/inherits": {
+       "version": "2.0.4",
+       "resolved": "https://registry.npmjs.org/inherits/-/inherits-2.0.4.tgz",
+@@ -2368,6 +2378,15 @@
+         "node": ">=12"
+       }
+     },
++    "node_modules/invariant": {
++      "version": "2.2.4",
++      "resolved": "https://registry.npmjs.org/invariant/-/invariant-2.2.4.tgz",
++      "integrity": "sha512-phJfQVBuaJM5raOpJjSfkiD6BpbCE4Ns//LaXl6wGYtUBY83nWS6Rf9tXm2e8VaK60JEjYldbPif/A2B1C2gNA==",
++      "license": "MIT",
++      "dependencies": {
++        "loose-envify": "^1.0.0"
++      }
++    },
+     "node_modules/js-tokens": {
+       "version": "4.0.0",
+       "resolved": "https://registry.npmjs.org/js-tokens/-/js-tokens-4.0.0.tgz",
+@@ -2496,6 +2515,15 @@
+         "node": ">=18"
+       }
+     },
++    "node_modules/object-assign": {
++      "version": "4.1.1",
++      "resolved": "https://registry.npmjs.org/object-assign/-/object-assign-4.1.1.tgz",
++      "integrity": "sha512-rJgTQnkUnH1sFw8yT6VSU3zD3sWmu6sZhIseY8VX+GRu3P6F7Fu+JNDoXfklElbLJSnc3FUQHVe4cU5hj+BcUg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=0.10.0"
++      }
++    },
+     "node_modules/picocolors": {
+       "version": "1.1.1",
+       "resolved": "https://registry.npmjs.org/picocolors/-/picocolors-1.1.1.tgz",
+@@ -2532,6 +2560,23 @@
+         "node": "^10 || ^12 || >=14"
+       }
+     },
++    "node_modules/prop-types": {
++      "version": "15.8.1",
++      "resolved": "https://registry.npmjs.org/prop-types/-/prop-types-15.8.1.tgz",
++      "integrity": "sha512-oj87CgZICdulUohogVAR7AjlC0327U4el4L6eAvOqCeudMDVU0NThNaV+b9Df4dXgSP1gXMTnPdhfe/2qDH5cg==",
++      "license": "MIT",
++      "dependencies": {
++        "loose-envify": "^1.4.0",
++        "object-assign": "^4.1.1",
++        "react-is": "^16.13.1"
++      }
++    },
++    "node_modules/prop-types/node_modules/react-is": {
++      "version": "16.13.1",
++      "resolved": "https://registry.npmjs.org/react-is/-/react-is-16.13.1.tgz",
++      "integrity": "sha512-24e6ynE2H+OKt4kqsOvNd8kBpV65zoxbA4BVsEOB3ARVWQki/DHzaUoC5KuON/BiccDaCCTZBuOcfZs70kR8bQ==",
++      "license": "MIT"
++    },
+     "node_modules/proxy-from-env": {
+       "version": "2.1.0",
+       "resolved": "https://registry.npmjs.org/proxy-from-env/-/proxy-from-env-2.1.0.tgz",
+@@ -3178,12 +3223,39 @@
+         "react": "^18.3.1"
+       }
+     },
++    "node_modules/react-draggable": {
++      "version": "3.3.2",
++      "resolved": "https://registry.npmjs.org/react-draggable/-/react-draggable-3.3.2.tgz",
++      "integrity": "sha512-oaz8a6enjbPtx5qb0oDWxtDNuybOylvto1QLydsXgKmwT7e3GXC2eMVDwEMIUYJIFqVG72XpOv673UuuAq6LhA==",
++      "license": "MIT",
++      "dependencies": {
++        "classnames": "^2.2.5",
++        "prop-types": "^15.6.0"
++      }
++    },
+     "node_modules/react-is": {
+       "version": "18.3.1",
+       "resolved": "https://registry.npmjs.org/react-is/-/react-is-18.3.1.tgz",
+       "integrity": "sha512-/LLMVyas0ljjAtoYiPqYiL8VWXzUUdThrmU5+n20DZv+a+ClRoevUzw5JxU+Ieh5/c87ytoTBV9G1FiKfNJdmg==",
+       "license": "MIT"
+     },
++    "node_modules/react-pivottable": {
++      "version": "0.11.0",
++      "resolved": "https://registry.npmjs.org/react-pivottable/-/react-pivottable-0.11.0.tgz",
++      "integrity": "sha512-hFU10XYL28NWVRnm+RRyHrzsAn/xIJzPgwPebUE2Hx5JZQl/Zxty3WUL/5cAcdK4AmTb9FQBRopLKLwuiI6VlA==",
++      "license": "MIT",
++      "dependencies": {
++        "immutability-helper": "^2.3.1",
++        "prop-types": "^15.5.10",
++        "react-draggable": "^3.0.3",
++        "react-sortablejs": "^1.3.4",
++        "sortablejs": "^1.6.1"
++      },
++      "peerDependencies": {
++        "react": ">=15.0.0",
++        "react-dom": ">=15.0.0"
++      }
++    },
+     "node_modules/react-redux": {
+       "version": "9.3.1",
+       "resolved": "https://registry.npmjs.org/react-redux/-/react-redux-9.3.1.tgz",
+@@ -3249,6 +3321,20 @@
+         "react-dom": ">=16.8"
+       }
+     },
++    "node_modules/react-sortablejs": {
++      "version": "1.5.1",
++      "resolved": "https://registry.npmjs.org/react-sortablejs/-/react-sortablejs-1.5.1.tgz",
++      "integrity": "sha512-bKIc1UVhjZt55Nb6WZFxZ8Jwyngg8CTt+w+iG1pA5k9LQsg1J0X6nLppHatSSDZDECtRZKp2z47tmmhPRJNj4g==",
++      "license": "MIT",
++      "dependencies": {
++        "prop-types": ">=15.0.0"
++      },
++      "peerDependencies": {
++        "react": ">=15.0.0",
++        "react-dom": ">=15.0.0",
++        "sortablejs": "^1.6.1"
++      }
++    },
+     "node_modules/recharts": {
+       "version": "3.10.1",
+       "resolved": "https://registry.npmjs.org/recharts/-/recharts-3.10.1.tgz",
+@@ -3434,6 +3520,12 @@
+         "ms": "^2.1.1"
+       }
+     },
++    "node_modules/sortablejs": {
++      "version": "1.15.7",
++      "resolved": "https://registry.npmjs.org/sortablejs/-/sortablejs-1.15.7.tgz",
++      "integrity": "sha512-Kk8wLQPlS+yi1ZEf48a4+fzHa4yxjC30M/Sr2AnQu+f/MPwvvX9XjZ6OWejiz8crBsLwSq8GHqaxaET7u6ux0A==",
++      "license": "MIT"
++    },
+     "node_modules/source-map-js": {
+       "version": "1.2.1",
+       "resolved": "https://registry.npmjs.org/source-map-js/-/source-map-js-1.2.1.tgz",
+diff --git a/frontend/package.json b/frontend/package.json
+index 4045359e..74308b6a 100644
+--- a/frontend/package.json
++++ b/frontend/package.json
+@@ -15,6 +15,7 @@
+     "axios": "^1.7.7",
+     "react": "^18.3.1",
+     "react-dom": "^18.3.1",
++    "react-pivottable": "^0.11.0",
+     "react-router-dom": "^6.26.2",
+     "recharts": "^3.10.1",
+     "sockjs-client": "^1.6.1"
+diff --git a/frontend/src/pages/reports/InventoryReport/index.jsx b/frontend/src/pages/reports/InventoryReport/index.jsx
+index 59d64f6e..b4124e32 100644
+--- a/frontend/src/pages/reports/InventoryReport/index.jsx
++++ b/frontend/src/pages/reports/InventoryReport/index.jsx
+@@ -1,43 +1,201 @@
+-import { Typography, Alert } from 'antd';
++import { useState, useCallback, useEffect } from 'react';
++import { Button, Spin, Alert, Typography, Tag, Card, Row, Col, Table, Badge } from 'antd';
++import { ReloadOutlined, DatabaseOutlined } from '@ant-design/icons';
++import {
++  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend,
++  PieChart, Pie, Cell, ResponsiveContainer,
++} from 'recharts';
+ 
+-const { Title } = Typography;
++const { Text, Title } = Typography;
+ 
+-// URL nhung PowerBI: lay tu app.powerbi.com -> File -> Embed report -> Publish to web
+-// Dan vao VITE_PBI_INVENTORY_URL trong frontend/.env.local hoac sua truc tiep o day
+-const PBI_URL = import.meta.env.VITE_PBI_INVENTORY_URL || '';
++const REPORTS_URL = import.meta.env.VITE_REPORTS_API_URL || 'http://localhost:8005';
++
++const COLORS = ['#1a3877', '#2451a3', '#4472ca', '#5b9bd5', '#9dc3e6', '#bdd7ee'];
++
++const STATUS_COLOR = {
++  'Binh thuong': 'success',
++  'Ton cao': 'warning',
++  'Ton thap': 'error',
++  'Het hang': 'default',
++};
++
++function fmt(n) {
++  if (n == null) return '0';
++  return Number(n).toLocaleString('vi-VN');
++}
++
++function fmtM(n) {
++  if (n == null) return '0';
++  const v = Number(n);
++  if (v >= 1e9) return (v / 1e9).toFixed(1) + ' tỷ';
++  if (v >= 1e6) return (v / 1e6).toFixed(1) + ' tr';
++  return fmt(v);
++}
+ 
+ export default function InventoryReportPage() {
++  const [data, setData] = useState(null);
++  const [loading, setLoading] = useState(false);
++  const [error, setError] = useState(null);
++  const [fetchedAt, setFetchedAt] = useState(null);
++
++  const fetchData = useCallback(async () => {
++    setLoading(true);
++    setError(null);
++    try {
++      const res = await fetch(`${REPORTS_URL}/reports/inventory`);
++      if (!res.ok) throw new Error(`HTTP ${res.status}`);
++      const json = await res.json();
++      setData(json);
++      setFetchedAt(new Date());
++    } catch (e) {
++      setError('Khong lay duoc du lieu: ' + e.message);
++    } finally {
++      setLoading(false);
++    }
++  }, []);
++
++  useEffect(() => { fetchData(); }, [fetchData]);
++
++  const summary = data?.summary || {};
++  const byCategory = (data?.by_category || []).slice(0, 8);
++  const byWarehouse = data?.by_warehouse || [];
++  const statusDist = data?.stock_status_dist || [];
++  const currentStock = data?.current_stock || [];
++
++  const stockCols = [
++    { title: 'Ma SP', dataIndex: 'product_code', key: 'product_code', width: 90 },
++    { title: 'Ten san pham', dataIndex: 'product_name', key: 'product_name', ellipsis: true },
++    { title: 'Danh muc', dataIndex: 'category_name', key: 'category_name', width: 130 },
++    { title: 'Kho', dataIndex: 'warehouse_name', key: 'warehouse_name', width: 120 },
++    { title: 'Ton kho', dataIndex: 'quantity_on_hand', key: 'quantity_on_hand', width: 90, align: 'right', render: fmt },
++    { title: 'Gia tri', dataIndex: 'inventory_value', key: 'inventory_value', width: 110, align: 'right', render: fmtM },
++    {
++      title: 'Trang thai', dataIndex: 'stock_status', key: 'stock_status', width: 110,
++      render: (v) => <Badge status={STATUS_COLOR[v] || 'processing'} text={v} />,
++    },
++  ];
++
+   return (
+-    <div>
+-      <Title level={3} style={{ marginBottom: 16 }}>Báo cáo Tồn kho</Title>
+-
+-      {PBI_URL ? (
+-        <iframe
+-          title="BC Tồn kho"
+-          src={PBI_URL}
+-          width="100%"
+-          height="800"
+-          style={{ border: 'none', borderRadius: 8 }}
+-          allowFullScreen
+-        />
+-      ) : (
+-        <Alert
+-          type="info"
+-          showIcon
+-          message="Chưa có URL nhúng Power BI"
+-          description={
+-            <ol style={{ marginBottom: 0, paddingLeft: 20 }}>
+-              <li>Mở BC_TONKHO.pbix trong Power BI Desktop</li>
+-              <li>Đăng nhập app.powerbi.com bằng tài khoản school → Upload file</li>
+-              <li>Mở report → <b>File → Embed report → Publish to web</b></li>
+-              <li>Copy URL iframe, thêm vào <code>frontend/.env.local</code>:<br/>
+-                <code>VITE_PBI_INVENTORY_URL=https://app.powerbi.com/view?r=...</code>
+-              </li>
+-              <li>Restart dev server (Ctrl+C rồi <code>npm run dev</code>)</li>
+-            </ol>
+-          }
+-          style={{ marginBottom: 16 }}
+-        />
++    <div style={{ display: 'flex', flexDirection: 'column', minHeight: 'calc(100vh - 130px)', background: '#f0f2f5' }}>
++      {/* Header */}
++      <div style={{
++        background: '#1a3877', color: '#fff', padding: '10px 16px',
++        display: 'flex', alignItems: 'center', gap: 12, flexShrink: 0,
++      }}>
++        <DatabaseOutlined style={{ fontSize: 18 }} />
++        <span style={{ fontWeight: 700, fontSize: 15, letterSpacing: 1 }}>BAO CAO TON KHO</span>
++        <div style={{ flex: 1 }} />
++        {fetchedAt && (
++          <Text style={{ color: '#a8c4f0', fontSize: 12 }}>
++            Cap nhat: {fetchedAt.toLocaleTimeString('vi-VN')}
++          </Text>
++        )}
++        <Button
++          icon={<ReloadOutlined />}
++          onClick={fetchData}
++          loading={loading}
++          style={{ background: '#2451a3', borderColor: '#2451a3', color: '#fff' }}
++        >
++          Lam moi
++        </Button>
++      </div>
++
++      {error && <Alert type="error" message={error} style={{ margin: 16 }} />}
++
++      {loading && !data && (
++        <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '60%', marginTop: 80 }}>
++          <Spin size="large" tip="Dang tai du lieu..." />
++        </div>
++      )}
++
++      {data && (
++        <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 16 }}>
++          {/* KPI tiles */}
++          <Row gutter={16}>
++            {[
++              { label: 'Tong SKU', value: fmt(summary.so_sku), color: '#1a3877' },
++              { label: 'Tong ton kho', value: fmt(summary.tong_ton), color: '#2451a3' },
++              { label: 'Gia tri ton kho', value: fmtM(summary.tong_gia_tri), color: '#4472ca' },
++              { label: 'SKU ton thap', value: fmt(summary.sku_ton_thap), color: '#c0392b' },
++              { label: 'SKU het hang', value: fmt(summary.sku_het_hang), color: '#7f8c8d' },
++            ].map((kpi) => (
++              <Col key={kpi.label} xs={12} sm={8} md={5} style={{ marginBottom: 8 }}>
++                <Card size="small" bodyStyle={{ padding: '12px 16px' }}>
++                  <div style={{ fontSize: 12, color: '#888' }}>{kpi.label}</div>
++                  <div style={{ fontSize: 22, fontWeight: 700, color: kpi.color }}>{kpi.value}</div>
++                </Card>
++              </Col>
++            ))}
++          </Row>
++
++          {/* Charts */}
++          <Row gutter={16}>
++            {/* By category bar */}
++            <Col xs={24} lg={14}>
++              <Card title="Gia tri ton kho theo Danh muc (top 8)" size="small">
++                <ResponsiveContainer width="100%" height={260}>
++                  <BarChart data={byCategory} margin={{ top: 4, right: 8, left: 8, bottom: 60 }}>
++                    <CartesianGrid strokeDasharray="3 3" />
++                    <XAxis dataKey="category_name" angle={-35} textAnchor="end" tick={{ fontSize: 11 }} interval={0} />
++                    <YAxis tickFormatter={fmtM} tick={{ fontSize: 11 }} />
++                    <Tooltip formatter={(v) => fmtM(v)} />
++                    <Bar dataKey="gia_tri" name="Gia tri" fill="#1a3877" radius={[3, 3, 0, 0]} />
++                  </BarChart>
++                </ResponsiveContainer>
++              </Card>
++            </Col>
++
++            {/* Status pie */}
++            <Col xs={24} lg={10}>
++              <Card title="Phan bo trang thai ton kho" size="small">
++                <ResponsiveContainer width="100%" height={260}>
++                  <PieChart>
++                    <Pie
++                      data={statusDist}
++                      dataKey="so_sku"
++                      nameKey="stock_status"
++                      cx="50%" cy="50%"
++                      outerRadius={90}
++                      label={({ stock_status, percent }) => `${stock_status} ${(percent * 100).toFixed(0)}%`}
++                      labelLine={false}
++                    >
++                      {statusDist.map((_, i) => (
++                        <Cell key={i} fill={COLORS[i % COLORS.length]} />
++                      ))}
++                    </Pie>
++                    <Tooltip formatter={(v, name) => [fmt(v) + ' SKU', name]} />
++                    <Legend />
++                  </PieChart>
++                </ResponsiveContainer>
++              </Card>
++            </Col>
++          </Row>
++
++          {/* By warehouse */}
++          <Card title="Ton kho theo Kho" size="small">
++            <ResponsiveContainer width="100%" height={200}>
++              <BarChart data={byWarehouse} layout="vertical" margin={{ top: 4, right: 60, left: 100, bottom: 4 }}>
++                <CartesianGrid strokeDasharray="3 3" horizontal={false} />
++                <XAxis type="number" tickFormatter={fmtM} tick={{ fontSize: 11 }} />
++                <YAxis type="category" dataKey="warehouse_name" tick={{ fontSize: 11 }} width={100} />
++                <Tooltip formatter={(v) => fmtM(v)} />
++                <Bar dataKey="gia_tri" name="Gia tri" fill="#4472ca" radius={[0, 3, 3, 0]} />
++              </BarChart>
++            </ResponsiveContainer>
++          </Card>
++
++          {/* Detail table */}
++          <Card title={`Chi tiet ton kho (${fmt(currentStock.length)} dong)`} size="small">
++            <Table
++              dataSource={currentStock}
++              columns={stockCols}
++              rowKey={(r) => r.product_code + r.warehouse_code}
++              size="small"
++              pagination={{ pageSize: 15, showSizeChanger: false }}
++              scroll={{ x: 800 }}
++            />
++          </Card>
++        </div>
+       )}
+     </div>
+   );
+diff --git a/frontend/src/pages/reports/SalesReport/index.jsx b/frontend/src/pages/reports/SalesReport/index.jsx
+index 38b44180..839cd434 100644
+--- a/frontend/src/pages/reports/SalesReport/index.jsx
++++ b/frontend/src/pages/reports/SalesReport/index.jsx
+@@ -1,44 +1,464 @@
+-import { Typography, Alert } from 'antd';
++import { useState, useCallback, useMemo } from 'react';
++import { Button, Input, Select, Typography, Tag, Spin, Alert } from 'antd';
++import {
++  ArrowLeftOutlined, ReloadOutlined, FilterOutlined,
++  FileExcelOutlined, SearchOutlined, RobotOutlined,
++  BarChartOutlined, ShopOutlined, TeamOutlined,
++  UserOutlined, InboxOutlined, AppstoreOutlined,
++} from '@ant-design/icons';
++import PivotTableUI from 'react-pivottable/PivotTableUI';
++import TableRenderers from 'react-pivottable/TableRenderers';
++import 'react-pivottable/pivottable.css';
+ 
+-const { Title } = Typography;
++const { Text } = Typography;
+ 
+-// URL nhung PowerBI: lay tu app.powerbi.com -> File -> Embed report -> Publish to web
+-// Dan vao VITE_PBI_SALES_URL trong frontend/.env.local hoac sua truc tiep o day
+-const PBI_URL = import.meta.env.VITE_PBI_SALES_URL || '';
++const REPORTS_URL = import.meta.env.VITE_REPORTS_API_URL || 'http://localhost:8005';
++
++const REPORT_CARDS = [
++  {
++    id: 'monthly',
++    title: 'Doanh Số Tổng Hợp',
++    desc: 'Báo cáo doanh số theo tháng, danh mục sản phẩm và kênh bán hàng',
++    icon: 'bar', tag: 'Tổng hợp', tagColor: '#1a3877',
++    pivotConfig: { rows: ['Thang'], cols: ['Danh muc'], aggregatorName: 'Sum', vals: ['Doanh so'], rendererName: 'Table' },
++  },
++  {
++    id: 'top_product',
++    title: 'Top Sản Phẩm Bán Chạy',
++    desc: 'Phân tích top sản phẩm bán chạy theo chi nhánh NPP và danh mục',
++    icon: 'shop', tag: 'Chi tiết', tagColor: '#2451a3',
++    pivotConfig: { rows: ['Ten san pham'], cols: ['Chi nhanh NPP'], aggregatorName: 'Sum', vals: ['Doanh so'], rendererName: 'Table Heatmap' },
++  },
++  {
++    id: 'salesman',
++    title: 'Hiệu Suất Nhân Viên BH',
++    desc: 'Doanh số theo nhân viên bán hàng và thời gian, so sánh chi nhánh',
++    icon: 'team', tag: 'Chi tiết', tagColor: '#2451a3',
++    pivotConfig: { rows: ['Nhan vien ban hang'], cols: ['Thang'], aggregatorName: 'Sum', vals: ['Doanh so'], rendererName: 'Table' },
++  },
++  {
++    id: 'customer',
++    title: 'Phân Tích Khách Hàng',
++    desc: 'Doanh số khách hàng phân tích theo danh mục sản phẩm và kênh bán',
++    icon: 'user', tag: 'Chi tiết', tagColor: '#2451a3',
++    pivotConfig: { rows: ['Ten khach hang'], cols: ['Danh muc'], aggregatorName: 'Sum', vals: ['Doanh so sau thue'], rendererName: 'Table Heatmap' },
++  },
++  {
++    id: 'warehouse',
++    title: 'Thống Kê Xuất Kho',
++    desc: 'Số lượng xuất kho theo kho và danh mục sản phẩm',
++    icon: 'inbox', tag: 'Tổng hợp', tagColor: '#1a3877',
++    pivotConfig: { rows: ['Kho xuat'], cols: ['Danh muc'], aggregatorName: 'Sum', vals: ['So luong'], rendererName: 'Table' },
++  },
++  {
++    id: 'cube',
++    title: 'Phân Tích Đa Chiều (Cube)',
++    desc: 'Tự do kéo thả các trường để phân tích theo nhiều chiều dữ liệu',
++    icon: 'appstore', tag: 'Phân tích', tagColor: '#5b9bd5',
++    pivotConfig: { rows: ['Thang'], cols: ['Danh muc'], aggregatorName: 'Sum', vals: ['Doanh so'], rendererName: 'Table' },
++  },
++];
++
++const TABS = ['Tất cả', 'Tổng hợp', 'Chi tiết', 'Phân tích'];
++
++function ReportIcon({ type, size = 22, color = '#1a3877' }) {
++  const s = { fontSize: size, color };
++  if (type === 'bar') return <BarChartOutlined style={s} />;
++  if (type === 'shop') return <ShopOutlined style={s} />;
++  if (type === 'team') return <TeamOutlined style={s} />;
++  if (type === 'user') return <UserOutlined style={s} />;
++  if (type === 'inbox') return <InboxOutlined style={s} />;
++  return <AppstoreOutlined style={s} />;
++}
++
++function FilterRow({ label, children }) {
++  return (
++    <div style={{ marginBottom: 18 }}>
++      <div style={{ fontSize: 10, fontWeight: 700, color: '#555', letterSpacing: 0.6, marginBottom: 6, textTransform: 'uppercase' }}>
++        {label}
++      </div>
++      {children}
++    </div>
++  );
++}
+ 
+ export default function SalesReportPage() {
++  const [view, setView] = useState('list');
++  const [selected, setSelected] = useState(null);
++  const [activeTab, setActiveTab] = useState('Tất cả');
++  const [searchText, setSearchText] = useState('');
++  const [filterOpen, setFilterOpen] = useState(true);
++
++  const [allData, setAllData] = useState([]);
++  const [loading, setLoading] = useState(false);
++  const [loaded, setLoaded] = useState(false);
++  const [error, setError] = useState(null);
++  const [fetchedAt, setFetchedAt] = useState(null);
++
++  const [filters, setFilters] = useState({
++    thang_tu: null, thang_den: null,
++    danh_muc: [], kenh: [], chi_nhanh: [], nv: [], trang_thai: [],
++  });
++  const [pivotState, setPivotState] = useState({});
++
++  const fetchData = useCallback(async () => {
++    setLoading(true);
++    setError(null);
++    try {
++      const res = await fetch(`${REPORTS_URL}/reports/pivot/sales`);
++      if (!res.ok) throw new Error(`HTTP ${res.status}`);
++      const json = await res.json();
++      setAllData(json.rows || []);
++      setFetchedAt(new Date());
++      setLoaded(true);
++    } catch (e) {
++      setError('Khong lay duoc du lieu: ' + e.message);
++    } finally {
++      setLoading(false);
++    }
++  }, []);
++
++  const opts = useMemo(() => {
++    const u = (key) => [...new Set(allData.map(r => r[key]).filter(Boolean))].sort()
++      .map(v => ({ label: v, value: v }));
++    return {
++      thang: u('Thang'),
++      danh_muc: u('Danh muc'),
++      kenh: u('Kenh ban'),
++      chi_nhanh: u('Chi nhanh NPP'),
++      nv: u('Nhan vien ban hang'),
++      trang_thai: u('Trang thai DH'),
++    };
++  }, [allData]);
++
++  const filteredData = useMemo(() => {
++    return allData.filter(r => {
++      if (filters.thang_tu && r['Thang'] < filters.thang_tu) return false;
++      if (filters.thang_den && r['Thang'] > filters.thang_den) return false;
++      if (filters.danh_muc?.length && !filters.danh_muc.includes(r['Danh muc'])) return false;
++      if (filters.kenh?.length && !filters.kenh.includes(r['Kenh ban'])) return false;
++      if (filters.chi_nhanh?.length && !filters.chi_nhanh.includes(r['Chi nhanh NPP'])) return false;
++      if (filters.nv?.length && !filters.nv.includes(r['Nhan vien ban hang'])) return false;
++      if (filters.trang_thai?.length && !filters.trang_thai.includes(r['Trang thai DH'])) return false;
++      return true;
++    });
++  }, [allData, filters]);
++
++  const visibleCards = useMemo(() => REPORT_CARDS.filter(c => {
++    if (activeTab !== 'Tất cả' && c.tag !== activeTab) return false;
++    const q = searchText.toLowerCase();
++    if (q && !c.title.toLowerCase().includes(q) && !c.desc.toLowerCase().includes(q)) return false;
++    return true;
++  }), [activeTab, searchText]);
++
++  const activeFilterCount = [
++    filters.thang_tu, filters.thang_den,
++    ...(filters.danh_muc || []), ...(filters.kenh || []),
++    ...(filters.chi_nhanh || []), ...(filters.nv || []), ...(filters.trang_thai || []),
++  ].filter(Boolean).length;
++
++  const exportCSV = () => {
++    if (!filteredData.length) return;
++    const headers = Object.keys(filteredData[0]);
++    const csv = [headers.join(','),
++      ...filteredData.map(r => headers.map(h => JSON.stringify(r[h] ?? '')).join(','))
++    ].join('\n');
++    const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8;' });
++    const url = URL.createObjectURL(blob);
++    const a = document.createElement('a');
++    a.href = url;
++    a.download = `BC_BanHang_${new Date().toISOString().slice(0, 10)}.csv`;
++    a.click();
++    URL.revokeObjectURL(url);
++  };
++
++  const openReport = (card) => {
++    setSelected(card);
++    setPivotState(card.pivotConfig);
++    setView('detail');
++  };
++
++  /* ─── LIST VIEW ─── */
++  if (view === 'list') {
++    return (
++      <div style={{ background: '#fff', minHeight: 'calc(100vh - 130px)' }}>
++        {/* Header */}
++        <div style={{ padding: '16px 24px 0', borderBottom: '1px solid #e8e8e8' }}>
++          <div style={{ color: '#1a3877', fontSize: 11, fontWeight: 700, letterSpacing: 2, marginBottom: 2 }}>
++            BC BÁN HÀNG
++          </div>
++          <div style={{ fontSize: 20, fontWeight: 700, letterSpacing: 0.5, marginBottom: 12 }}>
++            SELECT REPORT
++          </div>
++          <div style={{ display: 'flex', alignItems: 'center', gap: 24 }}>
++            {TABS.map(t => (
++              <button key={t} onClick={() => setActiveTab(t)} style={{
++                border: 'none', background: 'none', cursor: 'pointer',
++                padding: '8px 0', fontSize: 13,
++                borderBottom: activeTab === t ? '2px solid #1a3877' : '2px solid transparent',
++                fontWeight: activeTab === t ? 700 : 400,
++                color: activeTab === t ? '#1a3877' : '#666',
++              }}>{t}</button>
++            ))}
++            <div style={{ flex: 1 }} />
++            <Input
++              placeholder="Search reports..."
++              prefix={<SearchOutlined style={{ color: '#aaa' }} />}
++              value={searchText}
++              onChange={e => setSearchText(e.target.value)}
++              style={{ width: 240 }}
++              size="small"
++            />
++          </div>
++        </div>
++
++        {/* Cards */}
++        <div style={{
++          padding: 24,
++          display: 'grid',
++          gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))',
++          gap: 16,
++        }}>
++          {visibleCards.map(card => (
++            <ReportCard key={card.id} card={card} onClick={() => openReport(card)} />
++          ))}
++        </div>
++      </div>
++    );
++  }
++
++  /* ─── DETAIL VIEW ─── */
++  return (
++    <div style={{ display: 'flex', flexDirection: 'column', height: 'calc(100vh - 130px)', background: '#fff' }}>
++      {/* Top action bar */}
++      <div style={{ borderBottom: '1px solid #e8e8e8', padding: '8px 16px', flexShrink: 0 }}>
++        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
++          <Button
++            type="text" size="small" icon={<ArrowLeftOutlined />}
++            onClick={() => setView('list')}
++            style={{ color: '#1a3877', paddingLeft: 0, fontWeight: 500 }}
++          >
++            Back to report list
++          </Button>
++          <span style={{ color: '#ddd' }}>|</span>
++          <div>
++            <div style={{ fontSize: 10, color: '#1a3877', fontWeight: 700, letterSpacing: 1.5, lineHeight: 1 }}>REPORT</div>
++            <div style={{ fontWeight: 800, fontSize: 14, letterSpacing: 0.5, lineHeight: 1.3, marginTop: 2 }}>
++              {selected?.title?.toUpperCase()}
++            </div>
++          </div>
++          <div style={{ flex: 1 }} />
++          <Button
++            type="primary" icon={<ReloadOutlined />}
++            onClick={fetchData} loading={loading}
++            style={{ background: '#1a3877', borderColor: '#1a3877' }}
++          >
++            {loaded ? 'Làm mới' : 'Tải báo cáo'}
++          </Button>
++          <Button
++            icon={<RobotOutlined />}
++            style={{ background: '#4ca3dd', borderColor: '#4ca3dd', color: '#fff' }}
++            disabled
++          >
++            Ask AI to read this result
++          </Button>
++          <Button
++            icon={<FileExcelOutlined />}
++            onClick={exportCSV}
++            disabled={!loaded}
++            style={loaded ? { background: '#217346', borderColor: '#217346', color: '#fff' } : {}}
++          >
++            Export CSV
++          </Button>
++          {fetchedAt && (
++            <Text style={{ fontSize: 11, color: '#999' }}>
++              {fetchedAt.toLocaleTimeString('vi-VN')}
++            </Text>
++          )}
++          {loaded && (
++            <Tag color="green" style={{ fontSize: 11 }}>
++              {filteredData.length.toLocaleString()} dòng
++            </Tag>
++          )}
++        </div>
++      </div>
++
++      {/* Body */}
++      <div style={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
++        {/* Filter panel */}
++        {filterOpen && (
++          <div style={{
++            width: 230, flexShrink: 0, borderRight: '1px solid #e8e8e8',
++            overflowY: 'auto', padding: '14px 14px',
++          }}>
++            {/* Filter header */}
++            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
++              <span style={{ fontWeight: 700, fontSize: 13, display: 'flex', alignItems: 'center', gap: 6 }}>
++                <FilterOutlined />
++                Filters
++                {activeFilterCount > 0 && (
++                  <Tag color="blue" style={{ fontSize: 10, margin: 0, padding: '0 5px' }}>{activeFilterCount}</Tag>
++                )}
++              </span>
++              {activeFilterCount > 0 && (
++                <Button
++                  type="link" size="small"
++                  onClick={() => setFilters({ thang_tu: null, thang_den: null, danh_muc: [], kenh: [], chi_nhanh: [], nv: [], trang_thai: [] })}
++                  style={{ padding: 0, fontSize: 11, color: '#1a3877' }}
++                >
++                  Clear Filter
++                </Button>
++              )}
++            </div>
++
++            <FilterRow label="Tháng bắt đầu (Từ - Đến)">
++              <Select
++                size="small" allowClear placeholder="Từ tháng" style={{ width: '100%', marginBottom: 6 }}
++                options={opts.thang} value={filters.thang_tu}
++                onChange={v => setFilters(f => ({ ...f, thang_tu: v }))}
++              />
++              <Select
++                size="small" allowClear placeholder="Đến tháng" style={{ width: '100%' }}
++                options={opts.thang} value={filters.thang_den}
++                onChange={v => setFilters(f => ({ ...f, thang_den: v }))}
++              />
++            </FilterRow>
++
++            <FilterRow label="Danh mục sản phẩm">
++              <Select
++                mode="multiple" size="small" allowClear placeholder="-- Chọn --" style={{ width: '100%' }}
++                options={opts.danh_muc} value={filters.danh_muc} maxTagCount={1}
++                onChange={v => setFilters(f => ({ ...f, danh_muc: v }))}
++              />
++            </FilterRow>
++
++            <FilterRow label="Kênh bán hàng">
++              <Select
++                mode="multiple" size="small" allowClear placeholder="-- Chọn --" style={{ width: '100%' }}
++                options={opts.kenh} value={filters.kenh} maxTagCount={1}
++                onChange={v => setFilters(f => ({ ...f, kenh: v }))}
++              />
++            </FilterRow>
++
++            <FilterRow label="Chi nhánh NPP (Mã - Tên)">
++              <Select
++                mode="multiple" size="small" allowClear placeholder="-- Chọn --" style={{ width: '100%' }}
++                options={opts.chi_nhanh} value={filters.chi_nhanh} maxTagCount={1}
++                onChange={v => setFilters(f => ({ ...f, chi_nhanh: v }))}
++              />
++            </FilterRow>
++
++            <FilterRow label="Nhân viên bán hàng">
++              <Select
++                mode="multiple" size="small" allowClear placeholder="-- Chọn --" style={{ width: '100%' }}
++                options={opts.nv} value={filters.nv} maxTagCount={1}
++                onChange={v => setFilters(f => ({ ...f, nv: v }))}
++              />
++            </FilterRow>
++
++            <FilterRow label="Trạng thái đơn hàng">
++              <Select
++                mode="multiple" size="small" allowClear placeholder="-- Chọn --" style={{ width: '100%' }}
++                options={opts.trang_thai} value={filters.trang_thai} maxTagCount={1}
++                onChange={v => setFilters(f => ({ ...f, trang_thai: v }))}
++              />
++            </FilterRow>
++          </div>
++        )}
++
++        {/* Filter toggle tab */}
++        <button
++          onClick={() => setFilterOpen(!filterOpen)}
++          style={{
++            width: 18, flexShrink: 0, background: '#f5f5f5',
++            border: 'none', borderRight: '1px solid #e8e8e8',
++            cursor: 'pointer', display: 'flex', alignItems: 'center',
++            justifyContent: 'center', color: '#888', fontSize: 12,
++          }}
++          title={filterOpen ? 'Thu gọn bộ lọc' : 'Mở rộng bộ lọc'}
++        >
++          {filterOpen ? '‹' : '›'}
++        </button>
++
++        {/* Main content area */}
++        <div style={{ flex: 1, overflow: 'auto', padding: 16, background: '#fafafa' }}>
++          {error && <Alert type="error" message={error} style={{ marginBottom: 12 }} />}
++
++          {!loaded && !loading && (
++            <div style={{
++              display: 'flex', flexDirection: 'column', alignItems: 'center',
++              justifyContent: 'center', height: '70%', gap: 16,
++            }}>
++              <BarChartOutlined style={{ fontSize: 60, color: '#1a3877', opacity: 0.15 }} />
++              <Text style={{ fontSize: 15, color: '#666' }}>
++                Nhấn <b style={{ color: '#1a3877' }}>"Tải báo cáo"</b> để xem dữ liệu
++              </Text>
++              <Button type="primary" icon={<ReloadOutlined />} onClick={fetchData}
++                style={{ background: '#1a3877', borderColor: '#1a3877' }}>
++                Tải báo cáo ngay
++              </Button>
++            </div>
++          )}
++
++          {loading && (
++            <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '50%' }}>
++              <Spin size="large" tip="Đang tải dữ liệu từ hệ thống..." />
++            </div>
++          )}
++
++          {!loading && loaded && (
++            <div style={{ background: '#fff', borderRadius: 8, padding: 16, border: '1px solid #e8e8e8', minWidth: 'max-content' }}>
++              <PivotTableUI
++                data={filteredData}
++                onChange={s => setPivotState(s)}
++                renderers={TableRenderers}
++                {...pivotState}
++              />
++            </div>
++          )}
++        </div>
++      </div>
++    </div>
++  );
++}
++
++function ReportCard({ card, onClick }) {
++  const [hovered, setHovered] = useState(false);
+   return (
+-    <div>
+-      <Title level={3} style={{ marginBottom: 16 }}>Báo cáo Bán hàng</Title>
+-
+-      {PBI_URL ? (
+-        <iframe
+-          title="BC Bán hàng"
+-          src={PBI_URL}
+-          width="100%"
+-          height="800"
+-          style={{ border: 'none', borderRadius: 8 }}
+-          allowFullScreen
+-        />
+-      ) : (
+-        <Alert
+-          type="info"
+-          showIcon
+-          message="Chưa có URL nhúng Power BI"
+-          description={
+-            <ol style={{ marginBottom: 0, paddingLeft: 20 }}>
+-              <li>Mở BC_BANHANG_FULL.pbix trong Power BI Desktop</li>
+-              <li>Đăng nhập app.powerbi.com bằng tài khoản school → Upload file</li>
+-              <li>Mở report → <b>File → Embed report → Publish to web</b></li>
+-              <li>Copy URL iframe, thêm vào <code>frontend/.env.local</code>:<br/>
+-                <code>VITE_PBI_SALES_URL=https://app.powerbi.com/view?r=...</code>
+-              </li>
+-              <li>Restart dev server (Ctrl+C rồi <code>npm run dev</code>)</li>
+-            </ol>
+-          }
+-          style={{ marginBottom: 16 }}
+-        />
+-      )}
++    <div
++      onClick={onClick}
++      onMouseEnter={() => setHovered(true)}
++      onMouseLeave={() => setHovered(false)}
++      style={{
++        border: `1px solid ${hovered ? '#1a3877' : '#e8e8e8'}`,
++        borderRadius: 8, padding: 20, cursor: 'pointer', background: '#fff',
++        transition: 'all 0.15s',
++        boxShadow: hovered ? '0 4px 16px rgba(26,56,119,0.12)' : 'none',
++      }}
++    >
++      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 14 }}>
++        <div style={{
++          width: 44, height: 44, borderRadius: 10,
++          background: hovered ? '#1a3877' : '#e8f0fe',
++          display: 'flex', alignItems: 'center', justifyContent: 'center',
++          flexShrink: 0, transition: 'background 0.15s',
++        }}>
++          <ReportIcon type={card.icon} size={22} color={hovered ? '#fff' : '#1a3877'} />
++        </div>
++        <div style={{ flex: 1, minWidth: 0 }}>
++          <div style={{ marginBottom: 6 }}>
++            <Tag style={{ fontSize: 10, background: '#e8f0fe', color: '#1a3877', border: 'none' }}>
++              {card.tag}
++            </Tag>
++          </div>
++          <div style={{ fontWeight: 700, fontSize: 13, lineHeight: 1.3, marginBottom: 6, color: '#222' }}>
++            {card.title}
++          </div>
++          <div style={{ fontSize: 12, color: '#777', lineHeight: 1.5 }}>
++            {card.desc}
++          </div>
++        </div>
++      </div>
+     </div>
+   );
+ }

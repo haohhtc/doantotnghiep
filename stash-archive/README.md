@@ -1,0 +1,8 @@
+- stash-0 (2026-11-29): On feature/backend-frontend: wip cu + file WIP nguoi khac - tam gac truoc khi lay ban sach cua ban
+- stash-1 (2026-11-08): On feature/data-ai: Khong phai cua Claude - menu Bao cao (AppLayout/AppRoutes) va trang SalesReport roi lai tren nhanh feature/data-ai, chua commit
+- stash-2 (2026-11-08): On feature/backend-frontend: Khong phai cua Claude - dang sua tiep Reports + cai them package, chua commit
+- stash-3 (2026-11-06): On feature/data-ai: Khong phai cua Claude - file AppLayout/AppRoutes roi lai tren nhanh feature/data-ai (khong tracked o day)
+- stash-4 (2026-11-06): On feature/data-ai: Khong phai cua Claude - file Reports/mobile roi lai tu nhanh backend-frontend, chua commit
+- stash-5 (2026-11-06): On feature/backend-frontend: Khong phai cua Claude - dang lam tiep trang Reports (CubeReport/AppLayout/etl run_etl...), chua commit
+- stash-8 (2026-11-01): On feature/data-ai: Khong phai cua Claude - sua dau Mau thu->Mau thu co dau trong extract_raw.py, chua commit
+- stash-12 (2026-10-25): On feature/backend-frontend: fact_sellout draft tu nguoi dung/ban cung nhom

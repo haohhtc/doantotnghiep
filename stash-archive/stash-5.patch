@@ -1,0 +1,1757 @@
+﻿diff --git a/ai-services/reports/main.py b/ai-services/reports/main.py
+index 13416612..6d059897 100644
+--- a/ai-services/reports/main.py
++++ b/ai-services/reports/main.py
+@@ -1,23 +1,31 @@
+ """
+ Report Data API - port 8005
+-Cung cap du lieu tong hop tu DW cho Frontend bao cao.
+-Chay: uvicorn main:app --reload --port 8005
++Query DWH (port 3307, erp_qlkho_dw) thay vi OLTP.
++APScheduler tu dong chay ETL moi 10 phut.
++Chay: python main.py
+ """
+-from fastapi import FastAPI
++import sys, os
++sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..', 'etl'))
++
++from fastapi import FastAPI, BackgroundTasks
+ from fastapi.middleware.cors import CORSMiddleware
+ import pymysql
+ import pymysql.cursors
++import logging
++from datetime import datetime
++
++log = logging.getLogger(__name__)
+ 
+-app = FastAPI(title="Report Data API", version="1.0.0")
++app = FastAPI(title="Report Data API — DWH", version="3.0.0")
+ 
+ app.add_middleware(
+     CORSMiddleware,
+     allow_origins=["http://localhost:5173", "http://localhost:3000"],
+-    allow_methods=["GET"],
++    allow_methods=["GET", "POST"],
+     allow_headers=["*"],
+ )
+ 
+-DW_CONFIG = dict(
++DW = dict(
+     host="localhost", port=3307,
+     user="erp_user", password="erp_password",
+     database="erp_qlkho_dw",
+@@ -25,145 +33,306 @@ DW_CONFIG = dict(
+     cursorclass=pymysql.cursors.DictCursor,
+ )
+ 
++OLTP = dict(
++    host="localhost", port=3306,
++    user="erp_user", password="erp_password",
++    database="erp_qlkho_oltp",
++    charset="utf8mb4",
++    cursorclass=pymysql.cursors.DictCursor,
++)
+ 
+-from decimal import Decimal
++_etl_running = False
++_last_etl_result: dict = {}
+ 
+-def _to_json(row):
+-    """Chuyen Decimal -> float de FastAPI co the serialize."""
+-    return {k: float(v) if isinstance(v, Decimal) else v for k, v in row.items()}
+ 
+-def query(sql, params=None):
+-    conn = pymysql.connect(**DW_CONFIG)
++def q(sql, params=None):
++    """Query DWH, trả list[dict]."""
++    conn = pymysql.connect(**DW)
+     try:
+         with conn.cursor() as cur:
+             cur.execute(sql, params or ())
+-            return [_to_json(r) for r in cur.fetchall()]
++            return cur.fetchall()
+     finally:
+         conn.close()
+ 
+ 
+-# BC BAN HANG
++def q_oltp(sql, params=None):
++    """Query OLTP trực tiếp (realtime)."""
++    conn = pymysql.connect(**OLTP)
++    try:
++        with conn.cursor() as cur:
++            cur.execute(sql, params or ())
++            return cur.fetchall()
++    finally:
++        conn.close()
++
++
++# ── ETL scheduler ─────────────────────────────────────────────────────────────
++
++def _run_etl_job():
++    global _etl_running, _last_etl_result
++    if _etl_running:
++        log.info("ETL dang chay, bo qua.")
++        return
++    _etl_running = True
++    try:
++        from run_etl import run_etl
++        _last_etl_result = run_etl()
++    except Exception as e:
++        _last_etl_result = {"status": "error", "error": str(e)}
++        log.error("ETL loi: %s", e)
++    finally:
++        _etl_running = False
++
++
++@app.on_event("startup")
++def start_scheduler():
++    try:
++        from apscheduler.schedulers.background import BackgroundScheduler
++        scheduler = BackgroundScheduler()
++        scheduler.add_job(_run_etl_job, "interval", minutes=10, id="etl_job",
++                          next_run_time=datetime.now())  # chay ngay khi khoi dong
++        scheduler.start()
++        log.info("APScheduler: ETL se chay moi 10 phut.")
++    except ImportError:
++        log.warning("apscheduler chua cai — ETL se khong tu dong chay.")
++
++
++# ── ETL control endpoints ──────────────────────────────────────────────────────
++
++@app.get("/etl/status")
++def etl_status():
++    """Tra ve trang thai ETL lan cuoi + thoi gian refresh."""
++    refresh = q("SELECT last_date_updated FROM last_date_refresh ORDER BY id DESC LIMIT 1")
++    return {
++        "running": _etl_running,
++        "last_result": _last_etl_result,
++        "last_refresh": refresh[0]["last_date_updated"].isoformat() if refresh else None,
++    }
++
++
++@app.post("/etl/trigger")
++def etl_trigger(background_tasks: BackgroundTasks):
++    """Kick ETL thu cong (chay nen)."""
++    if _etl_running:
++        return {"status": "already_running"}
++    background_tasks.add_task(_run_etl_job)
++    return {"status": "triggered"}
++
++
++# ── BC BÁN HÀNG (từ fact_sellout) ────────────────────────────────────────────
++
+ @app.get("/reports/sales")
+ def sales_report():
+-    monthly = query("""
+-        SELECT so_order_year AS nam, so_order_month AS thang,
+-               SUM(line_amount_after_tax) AS doanh_so,
+-               SUM(quantity) AS so_luong,
+-               COUNT(DISTINCT so_order_number) AS so_don
++    # Doanh so theo thang
++    monthly = q("""
++        SELECT so_order_year                AS nam,
++               so_order_month               AS thang,
++               SUM(line_amount_after_tax)   AS doanh_so,
++               SUM(quantity)               AS so_luong,
++               COUNT(DISTINCT so_id)       AS so_don
+         FROM fact_sellout
+-        WHERE sos_order_type_vn != 'Tra hang'
+         GROUP BY so_order_year, so_order_month
+-        ORDER BY so_order_year, so_order_month
++        ORDER BY nam, thang
+     """)
+ 
+-    top_products = query("""
+-        SELECT product_name, product_code,
++    # Top 10 san pham
++    top_products = q("""
++        SELECT product_code, product_name,
+                SUM(line_amount_after_tax) AS doanh_so,
+-               SUM(quantity) AS so_luong
++               SUM(quantity)             AS so_luong
+         FROM fact_sellout
+-        WHERE sos_order_type_vn != 'Tra hang'
+         GROUP BY product_code, product_name
+-        ORDER BY doanh_so DESC LIMIT 10
++        ORDER BY doanh_so DESC
++        LIMIT 10
+     """)
+ 
+-    stages = query("""
+-        SELECT order_stage, COUNT(DISTINCT so_order_number) AS so_don
++    # Phan bo giai doan don hang
++    stages = q("""
++        SELECT order_stage,
++               COUNT(DISTINCT so_id) AS so_don,
++               SUM(line_amount_after_tax) AS doanh_so
+         FROM fact_sellout
+         GROUP BY order_stage
+-        ORDER BY order_stage
++        ORDER BY so_don DESC
+     """)
+ 
+-    top_customers = query("""
+-        SELECT customer_name, customer_code,
++    # Top 10 khach hang
++    top_customers = q("""
++        SELECT customer_code, customer_name,
+                SUM(line_amount_after_tax) AS doanh_so,
+-               COUNT(DISTINCT so_order_number) AS so_don
++               COUNT(DISTINCT so_id)     AS so_don
+         FROM fact_sellout
+-        WHERE sos_order_type_vn != 'Tra hang' AND customer_name IS NOT NULL
+         GROUP BY customer_code, customer_name
+-        ORDER BY doanh_so DESC LIMIT 10
++        ORDER BY doanh_so DESC
++        LIMIT 10
+     """)
+ 
+-    summary = query("""
++    # Tong hop
++    summary_row = q("""
+         SELECT
+-            SUM(CASE WHEN sos_order_type_vn != 'Tra hang' THEN line_amount_after_tax ELSE 0 END) AS tong_doanh_so,
+-            COUNT(DISTINCT CASE WHEN sos_order_type_vn != 'Tra hang' THEN so_order_number END) AS tong_don,
+-            SUM(CASE WHEN sos_order_type_vn != 'Tra hang' THEN quantity ELSE 0 END) AS tong_sl,
+-            SUM(CASE WHEN sos_order_type_vn = 'Tra hang' THEN line_amount_after_tax ELSE 0 END) AS tong_tra_hang
++            SUM(line_amount_after_tax)   AS tong_doanh_so,
++            COUNT(DISTINCT so_id)        AS tong_don,
++            SUM(quantity)               AS tong_sl,
++            SUM(discount_amount)        AS tong_chiet_khau
+         FROM fact_sellout
+     """)
+ 
++    summary = dict(summary_row[0]) if summary_row else {}
++    summary["tong_tra_hang"] = 0  # placeholder — can add fact_returns later
++
+     return {
+-        "monthly": [dict(r) for r in monthly],
+-        "top_products": [dict(r) for r in top_products],
+-        "stages": [dict(r) for r in stages],
++        "monthly":       [dict(r) for r in monthly],
++        "top_products":  [dict(r) for r in top_products],
++        "stages":        [dict(r) for r in stages],
+         "top_customers": [dict(r) for r in top_customers],
+-        "summary": dict(summary[0]) if summary else {},
++        "summary":       summary,
+     }
+ 
+ 
+-# BC KHO
++# ── BC KHO (từ fact_tonkho + fact_tonkho_movement) ───────────────────────────
++
+ @app.get("/reports/inventory")
+ def inventory_report():
+-    current_stock = query("""
+-        SELECT product_code, product_name, category_name,
+-               warehouse_code, warehouse_name, warehouse_type, branch_name,
+-               quantity_on_hand, avg_unit_price, inventory_value, stock_status
++    # Ton kho hien tai (snapshot moi nhat)
++    current_stock = q("""
++        SELECT product_code, product_name,
++               category_name,
++               warehouse_code, warehouse_name, warehouse_type,
++               branch_name,
++               quantity_on_hand,
++               avg_unit_price,
++               inventory_value,
++               stock_status
+         FROM fact_tonkho
+         ORDER BY inventory_value DESC
+     """)
+ 
+-    by_category = query("""
++    # Theo danh muc
++    by_category = q("""
+         SELECT category_name,
+                SUM(quantity_on_hand) AS tong_ton,
+-               SUM(inventory_value) AS gia_tri
++               SUM(inventory_value)  AS gia_tri
+         FROM fact_tonkho
+         GROUP BY category_name
+         ORDER BY gia_tri DESC
+     """)
+ 
+-    by_warehouse = query("""
++    # Theo kho
++    by_warehouse = q("""
+         SELECT warehouse_name, warehouse_type,
+                SUM(quantity_on_hand) AS tong_ton,
+-               SUM(inventory_value) AS gia_tri
++               SUM(inventory_value)  AS gia_tri
+         FROM fact_tonkho
+         GROUP BY warehouse_name, warehouse_type
+         ORDER BY gia_tri DESC
+     """)
+ 
+-    monthly_movement = query("""
+-        SELECT txn_year AS nam, txn_month AS thang, txn_type_vn AS loai,
+-               SUM(ABS(quantity)) AS so_luong
++    # Bien dong theo thang (fact_tonkho_movement)
++    monthly_movement = q("""
++        SELECT txn_year  AS nam,
++               txn_month AS thang,
++               txn_type_vn AS loai,
++               SUM(quantity) AS so_luong
+         FROM fact_tonkho_movement
+         GROUP BY txn_year, txn_month, txn_type_vn
+-        ORDER BY txn_year, txn_month, txn_type_vn
++        ORDER BY nam, thang, txn_type_vn
+     """)
+ 
+-    stock_status_dist = query("""
++    # Phan bo trang thai
++    stock_status_dist = q("""
+         SELECT stock_status, COUNT(*) AS so_sku
+         FROM fact_tonkho
+         GROUP BY stock_status
+     """)
+ 
+-    summary = query("""
++    # Tong hop
++    summary_row = q("""
+         SELECT
+-            COUNT(DISTINCT product_code) AS so_sku,
+-            SUM(quantity_on_hand) AS tong_ton,
+-            SUM(inventory_value) AS tong_gia_tri,
+-            SUM(CASE WHEN stock_status IN ('Ton thap','Ton thap') THEN 1 ELSE 0 END) AS sku_ton_thap,
+-            SUM(CASE WHEN stock_status IN ('Het hang','Het hang') THEN 1 ELSE 0 END) AS sku_het_hang
++            COUNT(DISTINCT product_code)    AS so_sku,
++            SUM(quantity_on_hand)           AS tong_ton,
++            SUM(inventory_value)            AS tong_gia_tri,
++            SUM(CASE WHEN stock_status = 'Het hang' THEN 1 ELSE 0 END) AS sku_het_hang,
++            SUM(CASE WHEN stock_status = 'Ton thap' THEN 1 ELSE 0 END) AS sku_ton_thap
+         FROM fact_tonkho
+     """)
+ 
+     return {
+-        "current_stock": [dict(r) for r in current_stock],
+-        "by_category": [dict(r) for r in by_category],
+-        "by_warehouse": [dict(r) for r in by_warehouse],
+-        "monthly_movement": [dict(r) for r in monthly_movement],
++        "current_stock":     [dict(r) for r in current_stock],
++        "by_category":       [dict(r) for r in by_category],
++        "by_warehouse":      [dict(r) for r in by_warehouse],
++        "monthly_movement":  [dict(r) for r in monthly_movement],
+         "stock_status_dist": [dict(r) for r in stock_status_dist],
+-        "summary": dict(summary[0]) if summary else {},
++        "summary":           dict(summary_row[0]) if summary_row else {},
+     }
+ 
+ 
++# ── CUBE / PIVOT — Báo cáo bán hàng realtime từ OLTP ─────────────────────────
++
++@app.get("/reports/pivot/sales")
++def pivot_sales():
++    """
++    Trả về flat rows cho react-pivottable.
++    Query thẳng OLTP (realtime, không qua ETL).
++    Key của dict là tên hiển thị tiếng Việt — PivotTableUI dùng làm field name.
++    """
++    rows = q_oltp("""
++        SELECT
++            DATE_FORMAT(so.doc_date, '%Y-%m')           AS `Tháng`,
++            YEAR(so.doc_date)                            AS `Năm`,
++            MONTH(so.doc_date)                           AS `Tháng (số)`,
++            so.doc_date                                  AS `Ngày đặt hàng`,
++            CASE so.status
++                WHEN 'PENDING'   THEN 'Chờ xử lý'
++                WHEN 'CONFIRMED' THEN 'Đã xác nhận'
++                WHEN 'CLOSED'    THEN 'Hoàn thành'
++                ELSE so.status
++            END                                          AS `Trạng thái ĐH`,
++            p.code                                       AS `Mã sản phẩm`,
++            p.name                                       AS `Tên sản phẩm`,
++            pc.name                                      AS `Danh mục`,
++            COALESCE(ppc.name, pc.name)                  AS `Danh mục cha`,
++            c.code                                       AS `Mã khách hàng`,
++            c.name                                       AS `Tên khách hàng`,
++            COALESCE(ch.name, '')                        AS `Kênh bán`,
++            COALESCE(b.name, '')                         AS `Chi nhánh / NPP`,
++            COALESCE(sp.full_name, '')                   AS `Nhân viên bán hàng`,
++            w.name                                       AS `Kho xuất`,
++            CAST(sod.quantity AS DECIMAL(18,2))          AS `Số lượng`,
++            CAST(sod.unit_price AS DECIMAL(18,2))        AS `Đơn giá`,
++            CAST(sod.amount AS DECIMAL(18,2))            AS `Doanh số`,
++            CAST(sod.amount * (1 + COALESCE(tg.rate_percent,0)/100) AS DECIMAL(18,2))
++                                                         AS `Doanh số sau thuế`
++        FROM sales_order so
++        JOIN sales_order_detail sod ON sod.sales_order_id = so.id
++        JOIN product p              ON p.id = sod.product_id
++        JOIN product_category pc    ON pc.id = p.category_id
++        LEFT JOIN product_category ppc ON ppc.id = pc.parent_id
++        JOIN customer c             ON c.id = so.customer_id
++        LEFT JOIN customer_channel ch ON ch.id = c.channel_id
++        JOIN warehouse w            ON w.id = so.warehouse_id
++        LEFT JOIN branch b          ON b.id = w.branch_id
++        LEFT JOIN employee sp       ON sp.id = so.salesman_id
++        LEFT JOIN tax_group tg      ON tg.id = p.sale_tax_group_id
++        WHERE so.status != 'CANCELLED'
++        ORDER BY so.doc_date DESC
++    """)
++
++    # Chuyển date/decimal sang string/float để JSON serialize được
++    result = []
++    for r in rows:
++        row = dict(r)
++        for k, v in row.items():
++            if hasattr(v, 'isoformat'):       # date → string
++                row[k] = v.isoformat()
++            elif hasattr(v, '__float__'):     # Decimal → float
++                row[k] = float(v)
++        result.append(row)
++
++    return {"rows": result, "count": len(result)}
++
++
+ if __name__ == "__main__":
+     import uvicorn
+-    uvicorn.run(app, host="0.0.0.0", port=8005)
++    logging.basicConfig(level=logging.INFO)
++    uvicorn.run("main:app", host="0.0.0.0", port=8005)
+diff --git a/etl/run_etl.py b/etl/run_etl.py
+index 860ee078..053b305a 100644
+--- a/etl/run_etl.py
++++ b/etl/run_etl.py
+@@ -1,2 +1,370 @@
+-# Entry point: goi extract -> transform -> load theo thu tu.
+-# TODO: implement pipeline chinh o day (co the dung Airflow/cron sau nay, hien tai chay tay: `python run_etl.py`)
++"""
++ETL Pipeline: Extract từ OLTP (port 3306) → Load vào DWH (port 3307)
++
++Hai MySQL container RIÊNG BIỆT nên dùng Python làm trung gian:
++  1. Connect OLTP → SELECT với JOIN → Python list
++  2. Connect DWH  → TRUNCATE + batch INSERT
++
++Chạy tay: python run_etl.py
++Gọi từ service: from run_etl import run_etl; run_etl()
++"""
++
++import pymysql
++import pymysql.cursors
++import logging
++from datetime import datetime
++
++logging.basicConfig(level=logging.INFO, format='%(asctime)s [ETL] %(message)s')
++log = logging.getLogger(__name__)
++
++OLTP = dict(
++    host='localhost', port=3306,
++    user='erp_user', password='erp_password',
++    database='erp_qlkho_oltp',
++    charset='utf8mb4',
++    cursorclass=pymysql.cursors.DictCursor,
++)
++DW = dict(
++    host='localhost', port=3307,
++    user='erp_user', password='erp_password',
++    database='erp_qlkho_dw',
++    charset='utf8mb4',
++    cursorclass=pymysql.cursors.DictCursor,
++)
++
++BATCH = 500  # số rows mỗi lần INSERT
++
++
++def _oltp(sql, params=None):
++    conn = pymysql.connect(**OLTP)
++    try:
++        with conn.cursor() as cur:
++            cur.execute(sql, params or ())
++            return cur.fetchall()
++    finally:
++        conn.close()
++
++
++def _batch_insert(conn, table: str, rows: list, cols: list):
++    """Batch INSERT rows vào DWH table."""
++    if not rows:
++        return 0
++    placeholders = ', '.join(['%s'] * len(cols))
++    col_names = ', '.join(f'`{c}`' for c in cols)
++    sql = f'INSERT INTO `{table}` ({col_names}) VALUES ({placeholders})'
++    total = 0
++    with conn.cursor() as cur:
++        for i in range(0, len(rows), BATCH):
++            chunk = rows[i:i + BATCH]
++            values = [[r.get(c) for c in cols] for r in chunk]
++            cur.executemany(sql, values)
++            total += len(chunk)
++        conn.commit()
++    return total
++
++
++# ── ETL fact_tonkho ────────────────────────────────────────────────────────────
++
++def etl_tonkho(dw_conn) -> int:
++    log.info('Extract fact_tonkho from OLTP...')
++    rows = _oltp("""
++        SELECT
++            CURDATE()         AS snapshot_date,
++            YEAR(CURDATE())   AS snapshot_year,
++            MONTH(CURDATE())  AS snapshot_month,
++            p.code            AS product_code,
++            p.name            AS product_name,
++            pc.code           AS category_code,
++            pc.name           AS category_name,
++            COALESCE(ppc.code, '') AS parent_category_code,
++            COALESCE(ppc.name, '') AS parent_category_name,
++            w.code            AS warehouse_code,
++            w.name            AS warehouse_name,
++            w.warehouse_type,
++            COALESCE(b.code, '')  AS branch_code,
++            COALESCE(b.name, '')  AS branch_name,
++            s.quantity            AS quantity_on_hand,
++            COALESCE(gr_avg.avg_price, 0)                         AS avg_unit_price,
++            COALESCE(gr_avg.avg_price, 0) * s.quantity            AS inventory_value,
++            CASE
++                WHEN s.quantity <= 0   THEN 'Het hang'
++                WHEN s.quantity < 500  THEN 'Ton thap'
++                ELSE 'Du hang'
++            END AS stock_status,
++            CONCAT(p.code, ' - ', p.name)   AS slicer_product,
++            CONCAT(w.code, ' - ', w.name)   AS slicer_warehouse,
++            CURDATE()                        AS etl_batch_date
++        FROM stock s
++        JOIN product p              ON p.id  = s.product_id
++        JOIN product_category pc    ON pc.id = p.category_id
++        LEFT JOIN product_category ppc ON ppc.id = pc.parent_id
++        JOIN warehouse w            ON w.id  = s.warehouse_id
++        LEFT JOIN branch b          ON b.id  = w.branch_id
++        LEFT JOIN (
++            SELECT grd.product_id, AVG(grd.unit_price) AS avg_price
++            FROM goods_receipt gr
++            JOIN goods_receipt_detail grd ON grd.goods_receipt_id = gr.id
++            WHERE gr.status = 'CLOSED'
++            GROUP BY grd.product_id
++        ) gr_avg ON gr_avg.product_id = s.product_id
++    """)
++
++    log.info('  Extracted %d rows, loading to DWH...', len(rows))
++    with dw_conn.cursor() as cur:
++        cur.execute('TRUNCATE TABLE fact_tonkho')
++    dw_conn.commit()
++
++    cols = [
++        'snapshot_date', 'snapshot_year', 'snapshot_month',
++        'product_code', 'product_name', 'category_code', 'category_name',
++        'parent_category_code', 'parent_category_name',
++        'warehouse_code', 'warehouse_name', 'warehouse_type',
++        'branch_code', 'branch_name',
++        'quantity_on_hand', 'avg_unit_price', 'inventory_value', 'stock_status',
++        'slicer_product', 'slicer_warehouse', 'etl_batch_date',
++    ]
++    return _batch_insert(dw_conn, 'fact_tonkho', rows, cols)
++
++
++# ── ETL fact_tonkho_movement ───────────────────────────────────────────────────
++
++def etl_movement(dw_conn) -> int:
++    log.info('Extract fact_tonkho_movement from OLTP...')
++    rows = _oltp("""
++        SELECT
++            st.id                         AS txn_id,
++            DATE(st.created_at)           AS txn_date,
++            YEAR(st.created_at)           AS txn_year,
++            MONTH(st.created_at)          AS txn_month,
++            p.code                        AS product_code,
++            p.name                        AS product_name,
++            pc.code                       AS category_code,
++            pc.name                       AS category_name,
++            w.code                        AS warehouse_code,
++            w.name                        AS warehouse_name,
++            w.warehouse_type,
++            COALESCE(b.code, '')          AS branch_code,
++            COALESCE(b.name, '')          AS branch_name,
++            st.type                       AS txn_type,
++            CASE st.type
++                WHEN 'IN'  THEN 'Nhap kho'
++                WHEN 'OUT' THEN 'Xuat kho'
++                ELSE            'Dieu chinh'
++            END AS txn_type_vn,
++            COALESCE(st.reference_type, 'UNKNOWN') AS reference_type,
++            CASE st.reference_type
++                WHEN 'GOODS_RECEIPT'   THEN 'Nhap mua hang'
++                WHEN 'SALES_ORDER'     THEN 'Xuat ban hang'
++                WHEN 'DELIVERY_ORDER'  THEN 'Giao hang'
++                WHEN 'STOCK_RECEIPT'   THEN 'Nhap kho noi bo'
++                WHEN 'GOODS_ISSUE'     THEN 'Xuat kho noi bo'
++                WHEN 'TRANSFER'        THEN 'Dieu chuyen'
++                WHEN 'STOCK_COUNTING'  THEN 'Kiem ke kho'
++                ELSE COALESCE(st.reference_type, 'Khac')
++            END AS reference_type_vn,
++            st.quantity,
++            CONCAT(p.code, ' - ', p.name) AS slicer_product,
++            CONCAT(w.code, ' - ', w.name) AS slicer_warehouse,
++            CURDATE()                      AS etl_batch_date
++        FROM stock_transaction st
++        JOIN product p              ON p.id  = st.product_id
++        JOIN product_category pc    ON pc.id = p.category_id
++        JOIN warehouse w            ON w.id  = st.warehouse_id
++        LEFT JOIN branch b          ON b.id  = w.branch_id
++        ORDER BY st.id
++    """)
++
++    log.info('  Extracted %d rows, loading to DWH...', len(rows))
++    with dw_conn.cursor() as cur:
++        cur.execute('TRUNCATE TABLE fact_tonkho_movement')
++    dw_conn.commit()
++
++    cols = [
++        'txn_id', 'txn_date', 'txn_year', 'txn_month',
++        'product_code', 'product_name', 'category_code', 'category_name',
++        'warehouse_code', 'warehouse_name', 'warehouse_type',
++        'branch_code', 'branch_name',
++        'txn_type', 'txn_type_vn', 'reference_type', 'reference_type_vn',
++        'quantity', 'slicer_product', 'slicer_warehouse', 'etl_batch_date',
++    ]
++    return _batch_insert(dw_conn, 'fact_tonkho_movement', rows, cols)
++
++
++# ── ETL fact_sellout ───────────────────────────────────────────────────────────
++
++def etl_sellout(dw_conn) -> int:
++    log.info('Extract fact_sellout from OLTP...')
++    rows = _oltp("""
++        SELECT
++            so.id                         AS so_id,
++            sod.id                        AS so_detail_id,
++            so.doc_number                 AS so_order_number,
++            so.doc_date                   AS so_order_date,
++            YEAR(so.doc_date)             AS so_order_year,
++            MONTH(so.doc_date)            AS so_order_month,
++            so.status                     AS so_order_status,
++            CASE so.status
++                WHEN 'PENDING'   THEN 'Cho xu ly'
++                WHEN 'CONFIRMED' THEN 'Da xac nhan'
++                WHEN 'CLOSED'    THEN 'Hoan thanh'
++                WHEN 'CANCELLED' THEN 'Da huy'
++                ELSE so.status
++            END AS so_order_status_vn,
++            CASE COALESCE(so.order_type, 'STANDARD')
++                WHEN 'VAN_SALE' THEN 'Van-sale'
++                ELSE 'Pre-sale'
++            END AS sos_order_type_vn,
++            p.code         AS product_code,
++            p.name         AS product_name,
++            COALESCE(u.code, 'CAI') AS product_uom_code,
++            pc.code        AS category_code,
++            pc.name        AS category_name,
++            COALESCE(ppc.code, '') AS parent_category_code,
++            COALESCE(ppc.name, '') AS parent_category_name,
++            c.code         AS customer_code,
++            c.name         AS customer_name,
++            COALESCE(c.address, '')        AS customer_address,
++            COALESCE(prov.name, '')        AS customer_province,
++            COALESCE(dist.name, '')        AS customer_district,
++            COALESCE(ward.name, '')        AS customer_ward,
++            COALESCE(ch.code, '')          AS customer_channel_code,
++            COALESCE(ch.name, '')          AS customer_channel_name,
++            COALESCE(b.code, '')           AS branch_code,
++            COALESCE(b.name, '')           AS branch_name,
++            COALESCE(sp_emp.code, '')      AS salesperson_code,
++            COALESCE(sp_emp.full_name, '') AS salesperson_name,
++            w.code                         AS warehouse_code,
++            sod.quantity,
++            sod.unit_price,
++            sod.amount                     AS line_amount,
++            COALESCE(tg.rate_percent, 0)           AS tax_rate,
++            sod.amount * COALESCE(tg.rate_percent, 0) / 100 AS tax_amount,
++            sod.amount * (1 + COALESCE(tg.rate_percent, 0) / 100) AS line_amount_after_tax,
++            0                              AS discount_amount,
++            sod.amount                     AS line_amount_before_discount,
++            COALESCE(inv.invoice_number, '') AS invoice_number,
++            inv.invoice_date               AS invoice_date,
++            COALESCE(ii.line_total, 0)     AS invoice_line_total,
++            COALESCE(do_tbl.doc_number, '') AS delivery_number,
++            do_tbl.doc_date                 AS delivery_date,
++            COALESCE(doi.quantity, sod.quantity) AS delivery_quantity,
++            CONCAT(c.code, ' - ', c.name)  AS slicer_customer,
++            COALESCE(CONCAT(b.code, ' - ', b.name), '') AS slicer_distributor,
++            COALESCE(CONCAT(sp_emp.code, ' - ', sp_emp.full_name), '') AS slicer_salesman,
++            CONCAT(p.code, ' - ', p.name)  AS slicer_product,
++            NOW()                           AS etl_loaded_at,
++            CURDATE()                       AS etl_batch_date,
++            so.doc_number                   AS so_link_number,
++            CASE
++                WHEN inv.id IS NOT NULL        THEN 'C. Co hoa don'
++                WHEN do_tbl.id IS NOT NULL     THEN 'B. Co don giao hang'
++                WHEN so.status = 'CONFIRMED'   THEN 'A. Da xac nhan'
++                WHEN so.status = 'PENDING'     THEN 'Cho xu ly'
++                WHEN so.status = 'CANCELLED'   THEN 'Da huy'
++                ELSE so.status
++            END AS order_stage
++        FROM sales_order so
++        JOIN sales_order_detail sod ON sod.sales_order_id = so.id
++        JOIN product p              ON p.id = sod.product_id
++        JOIN product_category pc    ON pc.id = p.category_id
++        LEFT JOIN product_category ppc ON ppc.id = pc.parent_id
++        LEFT JOIN uom u             ON u.id = p.sale_uom_id
++        JOIN customer c             ON c.id = so.customer_id
++        LEFT JOIN customer_channel ch ON ch.id = c.channel_id
++        LEFT JOIN ward ward         ON ward.id = c.ward_id
++        LEFT JOIN district dist     ON dist.id = ward.district_id
++        LEFT JOIN province prov     ON prov.id = dist.province_id
++        JOIN warehouse w            ON w.id = so.warehouse_id
++        LEFT JOIN branch b          ON b.id = w.branch_id
++        LEFT JOIN employee sp_emp   ON sp_emp.id = so.salesman_id
++        LEFT JOIN tax_group tg      ON tg.id = p.sale_tax_group_id
++        LEFT JOIN invoice inv       ON inv.sales_order_id = so.id
++                                   AND inv.status = 'ACTIVE'
++        LEFT JOIN invoice_item ii   ON ii.invoice_id = inv.id
++                                   AND ii.product_id = sod.product_id
++        LEFT JOIN delivery_order do_tbl ON do_tbl.sales_order_id = so.id
++                                       AND do_tbl.status != 'CANCELLED'
++        LEFT JOIN delivery_order_item doi ON doi.delivery_order_id = do_tbl.id
++                                         AND doi.product_id = sod.product_id
++        WHERE so.status != 'CANCELLED'
++        ORDER BY so.id, sod.id
++    """)
++
++    log.info('  Extracted %d rows, loading to DWH...', len(rows))
++    with dw_conn.cursor() as cur:
++        cur.execute('TRUNCATE TABLE fact_sellout')
++    dw_conn.commit()
++
++    cols = [
++        'so_id', 'so_detail_id', 'so_order_number', 'so_order_date',
++        'so_order_year', 'so_order_month', 'so_order_status', 'so_order_status_vn',
++        'sos_order_type_vn',
++        'product_code', 'product_name', 'product_uom_code',
++        'category_code', 'category_name', 'parent_category_code', 'parent_category_name',
++        'customer_code', 'customer_name',
++        'customer_address', 'customer_province', 'customer_district', 'customer_ward',
++        'customer_channel_code', 'customer_channel_name',
++        'branch_code', 'branch_name',
++        'salesperson_code', 'salesperson_name',
++        'warehouse_code',
++        'quantity', 'unit_price', 'line_amount',
++        'tax_rate', 'tax_amount', 'line_amount_after_tax',
++        'discount_amount', 'line_amount_before_discount',
++        'invoice_number', 'invoice_date', 'invoice_line_total',
++        'delivery_number', 'delivery_date', 'delivery_quantity',
++        'slicer_customer', 'slicer_distributor', 'slicer_salesman', 'slicer_product',
++        'etl_loaded_at', 'etl_batch_date',
++        'so_link_number', 'order_stage',
++    ]
++    return _batch_insert(dw_conn, 'fact_sellout', rows, cols)
++
++
++# ── Main entry point ───────────────────────────────────────────────────────────
++
++def run_etl() -> dict:
++    start = datetime.now()
++    log.info('=== Bat dau ETL (Python-side) ===')
++    result = {'status': 'ok', 'started_at': start.isoformat(), 'steps': {}}
++
++    dw_conn = pymysql.connect(**DW)
++    try:
++        for label, fn in [
++            ('fact_tonkho',          etl_tonkho),
++            ('fact_tonkho_movement', etl_movement),
++            ('fact_sellout',         etl_sellout),
++        ]:
++            t0 = datetime.now()
++            try:
++                cnt = fn(dw_conn)
++                elapsed = round((datetime.now() - t0).total_seconds(), 1)
++                result['steps'][label] = {'rows': cnt, 'seconds': elapsed}
++                log.info('  OK %s: %d rows, %.1fs', label, cnt, elapsed)
++            except Exception as e:
++                elapsed = round((datetime.now() - t0).total_seconds(), 1)
++                log.error('  FAILED %s: %s', label, e)
++                result['steps'][label] = {'error': str(e), 'seconds': elapsed}
++                result['status'] = 'partial'
++
++        # Cap nhat refresh timestamp
++        try:
++            with dw_conn.cursor() as cur:
++                cur.execute("""
++                    INSERT INTO last_date_refresh (id, last_date_updated) VALUES (1, NOW())
++                    ON DUPLICATE KEY UPDATE last_date_updated = NOW()
++                """)
++            dw_conn.commit()
++        except Exception as e:
++            log.warning('Khong cap nhat last_date_refresh: %s', e)
++    finally:
++        dw_conn.close()
++
++    result['finished_at'] = datetime.now().isoformat()
++    result['total_seconds'] = round((datetime.now() - start).total_seconds(), 1)
++    log.info('=== ETL xong: %s (%.1fs) ===', result['status'], result['total_seconds'])
++    return result
++
++
++if __name__ == '__main__':
++    import json
++    r = run_etl()
++    print(json.dumps(r, indent=2, default=str))
+diff --git a/frontend/package-lock.json b/frontend/package-lock.json
+index 7fc7d5b2..e6ef9b2e 100644
+--- a/frontend/package-lock.json
++++ b/frontend/package-lock.json
+@@ -13,6 +13,7 @@
+         "axios": "^1.7.7",
+         "react": "^18.3.1",
+         "react-dom": "^18.3.1",
++        "react-pivottable": "^0.11.1",
+         "react-router-dom": "^6.26.2",
+         "recharts": "^3.10.1"
+       },
+@@ -2318,6 +2319,15 @@
+         "url": "https://opencollective.com/immer"
+       }
+     },
++    "node_modules/immutability-helper": {
++      "version": "2.9.1",
++      "resolved": "https://registry.npmjs.org/immutability-helper/-/immutability-helper-2.9.1.tgz",
++      "integrity": "sha512-r/RmRG8xO06s/k+PIaif2r5rGc3j4Yhc01jSBfwPCXDLYZwp/yxralI37Df1mwmuzcCsen/E/ITKcTEvc1PQmQ==",
++      "license": "MIT",
++      "dependencies": {
++        "invariant": "^2.2.0"
++      }
++    },
+     "node_modules/internmap": {
+       "version": "2.0.3",
+       "resolved": "https://registry.npmjs.org/internmap/-/internmap-2.0.3.tgz",
+@@ -2327,6 +2337,15 @@
+         "node": ">=12"
+       }
+     },
++    "node_modules/invariant": {
++      "version": "2.2.4",
++      "resolved": "https://registry.npmjs.org/invariant/-/invariant-2.2.4.tgz",
++      "integrity": "sha512-phJfQVBuaJM5raOpJjSfkiD6BpbCE4Ns//LaXl6wGYtUBY83nWS6Rf9tXm2e8VaK60JEjYldbPif/A2B1C2gNA==",
++      "license": "MIT",
++      "dependencies": {
++        "loose-envify": "^1.0.0"
++      }
++    },
+     "node_modules/js-tokens": {
+       "version": "4.0.0",
+       "resolved": "https://registry.npmjs.org/js-tokens/-/js-tokens-4.0.0.tgz",
+@@ -2455,6 +2474,15 @@
+         "node": ">=18"
+       }
+     },
++    "node_modules/object-assign": {
++      "version": "4.1.1",
++      "resolved": "https://registry.npmjs.org/object-assign/-/object-assign-4.1.1.tgz",
++      "integrity": "sha512-rJgTQnkUnH1sFw8yT6VSU3zD3sWmu6sZhIseY8VX+GRu3P6F7Fu+JNDoXfklElbLJSnc3FUQHVe4cU5hj+BcUg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=0.10.0"
++      }
++    },
+     "node_modules/picocolors": {
+       "version": "1.1.1",
+       "resolved": "https://registry.npmjs.org/picocolors/-/picocolors-1.1.1.tgz",
+@@ -2491,6 +2519,23 @@
+         "node": "^10 || ^12 || >=14"
+       }
+     },
++    "node_modules/prop-types": {
++      "version": "15.8.1",
++      "resolved": "https://registry.npmjs.org/prop-types/-/prop-types-15.8.1.tgz",
++      "integrity": "sha512-oj87CgZICdulUohogVAR7AjlC0327U4el4L6eAvOqCeudMDVU0NThNaV+b9Df4dXgSP1gXMTnPdhfe/2qDH5cg==",
++      "license": "MIT",
++      "dependencies": {
++        "loose-envify": "^1.4.0",
++        "object-assign": "^4.1.1",
++        "react-is": "^16.13.1"
++      }
++    },
++    "node_modules/prop-types/node_modules/react-is": {
++      "version": "16.13.1",
++      "resolved": "https://registry.npmjs.org/react-is/-/react-is-16.13.1.tgz",
++      "integrity": "sha512-24e6ynE2H+OKt4kqsOvNd8kBpV65zoxbA4BVsEOB3ARVWQki/DHzaUoC5KuON/BiccDaCCTZBuOcfZs70kR8bQ==",
++      "license": "MIT"
++    },
+     "node_modules/proxy-from-env": {
+       "version": "2.1.0",
+       "resolved": "https://registry.npmjs.org/proxy-from-env/-/proxy-from-env-2.1.0.tgz",
+@@ -3131,12 +3176,43 @@
+         "react": "^18.3.1"
+       }
+     },
++    "node_modules/react-draggable": {
++      "version": "4.7.2",
++      "resolved": "https://registry.npmjs.org/react-draggable/-/react-draggable-4.7.2.tgz",
++      "integrity": "sha512-pmqDx72EqhMGoJe/x42ZO2wJ9TIz7qJ5OPnFu6lVWWznEuJumlSjR+J0V4tNyDFhUo6dVvv56FeiTqN+arTgnw==",
++      "license": "MIT",
++      "dependencies": {
++        "clsx": "^2.1.1",
++        "prop-types": "^15.8.1"
++      },
++      "peerDependencies": {
++        "react": ">= 16.3.0",
++        "react-dom": ">= 16.3.0"
++      }
++    },
+     "node_modules/react-is": {
+       "version": "18.3.1",
+       "resolved": "https://registry.npmjs.org/react-is/-/react-is-18.3.1.tgz",
+       "integrity": "sha512-/LLMVyas0ljjAtoYiPqYiL8VWXzUUdThrmU5+n20DZv+a+ClRoevUzw5JxU+Ieh5/c87ytoTBV9G1FiKfNJdmg==",
+       "license": "MIT"
+     },
++    "node_modules/react-pivottable": {
++      "version": "0.11.1",
++      "resolved": "https://registry.npmjs.org/react-pivottable/-/react-pivottable-0.11.1.tgz",
++      "integrity": "sha512-1mB2mAqV25Fx9wnorshWyvN5yYcsyB5SScEZwnpgJ1eTHek064AwbYh+U+06xMSQ6rr680k0TRg8hrSgYREoZQ==",
++      "license": "MIT",
++      "dependencies": {
++        "immutability-helper": "^2.3.1",
++        "prop-types": "^15.5.10",
++        "react-draggable": "^4.5.0",
++        "react-sortablejs": "^1.3.4",
++        "sortablejs": "^1.6.1"
++      },
++      "peerDependencies": {
++        "react": ">=15.0.0",
++        "react-dom": ">=15.0.0"
++      }
++    },
+     "node_modules/react-redux": {
+       "version": "9.3.1",
+       "resolved": "https://registry.npmjs.org/react-redux/-/react-redux-9.3.1.tgz",
+@@ -3202,6 +3278,20 @@
+         "react-dom": ">=16.8"
+       }
+     },
++    "node_modules/react-sortablejs": {
++      "version": "1.5.1",
++      "resolved": "https://registry.npmjs.org/react-sortablejs/-/react-sortablejs-1.5.1.tgz",
++      "integrity": "sha512-bKIc1UVhjZt55Nb6WZFxZ8Jwyngg8CTt+w+iG1pA5k9LQsg1J0X6nLppHatSSDZDECtRZKp2z47tmmhPRJNj4g==",
++      "license": "MIT",
++      "dependencies": {
++        "prop-types": ">=15.0.0"
++      },
++      "peerDependencies": {
++        "react": ">=15.0.0",
++        "react-dom": ">=15.0.0",
++        "sortablejs": "^1.6.1"
++      }
++    },
+     "node_modules/recharts": {
+       "version": "3.10.1",
+       "resolved": "https://registry.npmjs.org/recharts/-/recharts-3.10.1.tgz",
+@@ -3333,6 +3423,12 @@
+         "semver": "bin/semver.js"
+       }
+     },
++    "node_modules/sortablejs": {
++      "version": "1.15.7",
++      "resolved": "https://registry.npmjs.org/sortablejs/-/sortablejs-1.15.7.tgz",
++      "integrity": "sha512-Kk8wLQPlS+yi1ZEf48a4+fzHa4yxjC30M/Sr2AnQu+f/MPwvvX9XjZ6OWejiz8crBsLwSq8GHqaxaET7u6ux0A==",
++      "license": "MIT"
++    },
+     "node_modules/source-map-js": {
+       "version": "1.2.1",
+       "resolved": "https://registry.npmjs.org/source-map-js/-/source-map-js-1.2.1.tgz",
+diff --git a/frontend/package.json b/frontend/package.json
+index 450042f5..47e9b7de 100644
+--- a/frontend/package.json
++++ b/frontend/package.json
+@@ -14,6 +14,7 @@
+     "axios": "^1.7.7",
+     "react": "^18.3.1",
+     "react-dom": "^18.3.1",
++    "react-pivottable": "^0.11.1",
+     "react-router-dom": "^6.26.2",
+     "recharts": "^3.10.1"
+   },
+diff --git a/frontend/src/components/AppLayout.jsx b/frontend/src/components/AppLayout.jsx
+index 07b8484d..e5e80ab5 100644
+--- a/frontend/src/components/AppLayout.jsx
++++ b/frontend/src/components/AppLayout.jsx
+@@ -126,6 +126,7 @@ function buildMenuItems(role) {
+     children: [
+       { key: '/reports/sales', label: <Link to="/reports/sales">BC bán hàng</Link> },
+       { key: '/reports/inventory', label: <Link to="/reports/inventory">BC kho</Link> },
++      { key: '/reports/cube', label: <Link to="/reports/cube">BC Cube (Realtime)</Link> },
+       { key: '/reports/purchase', label: <Link to="/reports/purchase">BC mua hàng</Link> },
+       { key: '/reports/catalog', label: <Link to="/reports/catalog">BC danh mục</Link> },
+     ],
+@@ -200,6 +201,7 @@ const BREADCRUMB_MAP = {
+   '/system/email-config': ['Hệ thống', 'Cấu hình Email'],
+   '/reports/sales': ['Báo cáo', 'BC bán hàng'],
+   '/reports/inventory': ['Báo cáo', 'BC kho'],
++  '/reports/cube': ['Báo cáo', 'BC Cube (Realtime)'],
+   '/reports/purchase': ['Báo cáo', 'BC mua hàng'],
+   '/reports/catalog': ['Báo cáo', 'BC danh mục'],
+ };
+@@ -255,6 +257,7 @@ const MENU_ANCESTOR_KEYS = {
+   '/system/email-config': ['he-thong'],
+   '/reports/sales': ['bao-cao'],
+   '/reports/inventory': ['bao-cao'],
++  '/reports/cube': ['bao-cao'],
+   '/reports/purchase': ['bao-cao'],
+   '/reports/catalog': ['bao-cao'],
+ };
+diff --git a/frontend/src/pages/reports/InventoryReport/index.jsx b/frontend/src/pages/reports/InventoryReport/index.jsx
+index 59d64f6e..849635b8 100644
+--- a/frontend/src/pages/reports/InventoryReport/index.jsx
++++ b/frontend/src/pages/reports/InventoryReport/index.jsx
+@@ -1,44 +1,322 @@
+-import { Typography, Alert } from 'antd';
++import { useEffect, useState } from 'react';
++import { DatePicker, Select, Spin, Table, Tag } from 'antd';
++import {
++  BarChart, Bar, XAxis, YAxis, CartesianGrid,
++  Tooltip, Legend, ResponsiveContainer, PieChart, Pie, Cell,
++} from 'recharts';
++import { fetchInventoryReport } from '../../../api/reportsClient';
++import axiosClient from '../../../api/axiosClient';
+ 
+-const { Title } = Typography;
++const { RangePicker } = DatePicker;
+ 
+-// URL nhung PowerBI: lay tu app.powerbi.com -> File -> Embed report -> Publish to web
+-// Dan vao VITE_PBI_INVENTORY_URL trong frontend/.env.local hoac sua truc tiep o day
+-const PBI_URL = import.meta.env.VITE_PBI_INVENTORY_URL || '';
++const NAVY   = '#1a3877';
++const BLUE2  = '#2451a3';
++const COLORS = ['#1890ff', '#52c41a', '#faad14', '#f5222d', '#722ed1', '#13c2c2'];
++
++const STATUS_COLOR = {
++  'Du hang': 'green', 'Đủ hàng': 'green',
++  'Ton thap': 'orange', 'Tồn thấp': 'orange',
++  'Het hang': 'red',  'Hết hàng': 'red',
++};
++
++function fmtM(v) {
++  if (!v && v !== 0) return '—';
++  const n = parseFloat(v) || 0;
++  if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(2)} tỷ`;
++  if (n >= 1_000_000)     return `${(n / 1_000_000).toFixed(0)} triệu`;
++  return n.toLocaleString('vi-VN');
++}
++
++function nowStr() {
++  const d = new Date();
++  return `${d.getDate().toString().padStart(2,'0')}/${(d.getMonth()+1).toString().padStart(2,'0')}/${d.getFullYear()} ${d.getHours().toString().padStart(2,'0')}:${d.getMinutes().toString().padStart(2,'0')}`;
++}
++
++const TABS = [
++  { key: 'dashboard', label: 'DASHBOARD TỒN KHO' },
++  { key: 'current',   label: '5.2.1 TỒN KHO HIỆN TẠI' },
++  { key: 'movement',  label: '5.2.2 BIẾN ĐỘNG KHO' },
++  { key: 'receipt',   label: '5.2.3 NHẬP KHO' },
++];
++
++const TH = (props) => (
++  <th {...props} style={{
++    ...props.style, background: NAVY, color: '#fff',
++    fontWeight: 600, fontSize: 12, padding: '6px 8px',
++  }} />
++);
+ 
+ export default function InventoryReportPage() {
++  const [data,       setData]       = useState(null);
++  const [receipts,   setReceipts]   = useState([]);
++  const [loading,    setLoading]    = useState(true);
++  const [recLoading, setRecLoading] = useState(false);
++  const [activeTab,  setActiveTab]  = useState('dashboard');
++  const refreshTime = nowStr();
++
++  useEffect(() => {
++    fetchInventoryReport()
++      .then(setData)
++      .catch(console.error)
++      .finally(() => setLoading(false));
++  }, []);
++
++  useEffect(() => {
++    if (activeTab === 'receipt' && receipts.length === 0) {
++      setRecLoading(true);
++      axiosClient.get('/goods-receipts')
++        .then(r => setReceipts(r.data?.data || []))
++        .catch(console.error)
++        .finally(() => setRecLoading(false));
++    }
++  }, [activeTab]);
++
++  const summary   = data?.summary         || {};
++  const byCat     = data?.by_category     || [];
++  const byWh      = data?.by_warehouse    || [];
++  const monthly   = data?.monthly_movement|| [];
++  const statusDist= data?.stock_status_dist||[];
++  const stockList = data?.current_stock   || [];
++
++  // Biến động theo tháng: pivot loai → cột
++  const movByMonth = {};
++  monthly.forEach(r => {
++    const key = `T${r.thang}/${String(r.nam).slice(2)}`;
++    if (!movByMonth[key]) movByMonth[key] = { label: key };
++    movByMonth[key][r.loai] = Math.abs(parseFloat(r.so_luong) || 0);
++  });
++  const movChart = Object.values(movByMonth);
++
++  // ─── Tab renderers ─────────────────────────────────────────
++
++  function Dashboard() {
++    const catChart = byCat.slice(0, 8).map(r => ({
++      name: r.category_name?.length > 22 ? r.category_name.slice(0,20)+'…' : r.category_name,
++      'Giá trị (M)': Math.round((parseFloat(r.gia_tri)||0) / 1_000_000),
++    }));
++    const statusChart = statusDist.map(r => ({ name: r.stock_status, value: parseInt(r.so_sku)||0 }));
++
++    return (
++      <div style={{ padding: 12 }}>
++        {/* KPI tiles */}
++        <div style={{ display: 'flex', gap: 10, marginBottom: 12 }}>
++          {[
++            { label: 'Tổng Giá Trị Tồn', val: fmtM(summary.tong_gia_tri), unit: 'VNĐ', color: '#1890ff' },
++            { label: 'Số SKU',            val: summary.so_sku,             unit: 'mã',  color: '#52c41a' },
++            { label: 'SKU Tồn Thấp',      val: summary.sku_ton_thap,       unit: 'mã',  color: '#faad14' },
++            { label: 'SKU Hết Hàng',      val: summary.sku_het_hang,       unit: 'mã',  color: '#f5222d' },
++          ].map(k => (
++            <div key={k.label} style={{
++              flex: 1, background: '#fff', border: '1px solid #e8e8e8',
++              borderTop: `3px solid ${k.color}`, borderRadius: 3, padding: '10px 14px',
++            }}>
++              <div style={{ fontSize: 10, color: '#666', textTransform: 'uppercase', letterSpacing: 0.3 }}>{k.label}</div>
++              <div style={{ fontSize: 22, fontWeight: 700, color: k.color, lineHeight: 1.3 }}>{k.val}</div>
++              <div style={{ fontSize: 10, color: '#999' }}>{k.unit}</div>
++            </div>
++          ))}
++        </div>
++
++        <div style={{ display: 'flex', gap: 10 }}>
++          <div style={{ flex: 2, background: '#fff', border: '1px solid #e8e8e8', borderRadius: 3, padding: '10px 14px' }}>
++            <div style={{ fontSize: 11, fontWeight: 700, color: NAVY, textTransform: 'uppercase', marginBottom: 8 }}>
++              Tồn Kho Theo Danh Mục (Triệu VNĐ)
++            </div>
++            <ResponsiveContainer width="100%" height={210}>
++              <BarChart data={catChart}>
++                <CartesianGrid strokeDasharray="3 3" />
++                <XAxis dataKey="name" tick={{ fontSize: 10 }} />
++                <YAxis tick={{ fontSize: 10 }} />
++                <Tooltip />
++                <Bar dataKey="Giá trị (M)" fill={BLUE2} />
++              </BarChart>
++            </ResponsiveContainer>
++          </div>
++          <div style={{ flex: 1, background: '#fff', border: '1px solid #e8e8e8', borderRadius: 3, padding: '10px 14px' }}>
++            <div style={{ fontSize: 11, fontWeight: 700, color: NAVY, textTransform: 'uppercase', marginBottom: 8 }}>
++              Trạng Thái Tồn Kho (SKU)
++            </div>
++            <ResponsiveContainer width="100%" height={210}>
++              <PieChart>
++                <Pie data={statusChart} dataKey="value" nameKey="name" cx="50%" cy="42%" outerRadius={72}
++                  label={({ percent }) => `${(percent*100).toFixed(0)}%`} labelLine={false}>
++                  {statusChart.map((e, i) => <Cell key={i} fill={STATUS_COLOR[e.name] || COLORS[i % COLORS.length]} />)}
++                </Pie>
++                <Tooltip />
++                <Legend iconSize={9} wrapperStyle={{ fontSize: 10 }} />
++              </PieChart>
++            </ResponsiveContainer>
++          </div>
++        </div>
++      </div>
++    );
++  }
++
++  function CurrentStock() {
++    const cols = [
++      { title: 'STT',         render: (_, __, i) => i + 1,          width: 45, align: 'center' },
++      { title: 'Mã SP',       dataIndex: 'product_code',             width: 90 },
++      { title: 'Tên Sản Phẩm',dataIndex: 'product_name' },
++      { title: 'Danh Mục',    dataIndex: 'category_name',            width: 120 },
++      { title: 'Kho',         dataIndex: 'warehouse_name',           width: 120 },
++      { title: 'Loại Kho',    dataIndex: 'warehouse_type',           width: 90 },
++      { title: 'Tồn (Qty)',   dataIndex: 'quantity_on_hand', align: 'right', width: 90,
++        render: v => Number(v||0).toLocaleString('vi-VN'),
++        sorter: (a, b) => a.quantity_on_hand - b.quantity_on_hand },
++      { title: 'Giá Trị (VNĐ)',dataIndex: 'inventory_value', align: 'right', width: 130, render: fmtM,
++        sorter: (a, b) => a.inventory_value - b.inventory_value },
++      { title: 'Trạng Thái',  dataIndex: 'stock_status', width: 110,
++        render: v => <Tag color={STATUS_COLOR[v] || 'default'}>{v}</Tag> },
++    ];
++    return (
++      <div style={{ padding: 12 }}>
++        <Table dataSource={stockList} columns={cols}
++          rowKey={r => `${r.product_code}-${r.warehouse_code}`}
++          size="small" pagination={{ pageSize: 15, showSizeChanger: true }}
++          components={{ header: { cell: TH } }} scroll={{ x: 900 }} />
++      </div>
++    );
++  }
++
++  function Movement() {
++    const cols = [
++      { title: 'STT',        render: (_, __, i) => i + 1,           width: 45, align: 'center' },
++      { title: 'Tháng',      render: r => `T${r.thang}/${r.nam}`,    width: 100 },
++      { title: 'Loại',       dataIndex: 'loai',                      width: 110 },
++      { title: 'Số Lượng',   dataIndex: 'so_luong', align: 'right',  width: 110,
++        render: v => Math.abs(parseFloat(v)||0).toLocaleString('vi-VN') },
++    ];
++    return (
++      <div style={{ padding: 12 }}>
++        <div style={{ background: '#fff', padding: '10px 14px', border: '1px solid #e8e8e8', borderRadius: 3, marginBottom: 10 }}>
++          <div style={{ fontSize: 11, fontWeight: 700, color: NAVY, textTransform: 'uppercase', marginBottom: 8 }}>
++            Biến Động Nhập / Xuất Theo Tháng
++          </div>
++          <ResponsiveContainer width="100%" height={220}>
++            <BarChart data={movChart}>
++              <CartesianGrid strokeDasharray="3 3" />
++              <XAxis dataKey="label" tick={{ fontSize: 10 }} />
++              <YAxis tick={{ fontSize: 10 }} />
++              <Tooltip />
++              <Legend wrapperStyle={{ fontSize: 11 }} />
++              <Bar dataKey="Nhap kho"   name="Nhập kho"    fill="#52c41a" />
++              <Bar dataKey="Xuat kho"   name="Xuất kho"    fill="#f5222d" />
++              <Bar dataKey="Dieu chinh" name="Điều chỉnh"  fill="#faad14" />
++            </BarChart>
++          </ResponsiveContainer>
++        </div>
++        <Table dataSource={monthly} columns={cols}
++          rowKey={r => `${r.nam}-${r.thang}-${r.loai}`}
++          size="small" pagination={{ pageSize: 15 }}
++          components={{ header: { cell: TH } }} />
++      </div>
++    );
++  }
++
++  function Receipt() {
++    const cols = [
++      { title: 'STT',         render: (_, __, i) => i + 1,           width: 45, align: 'center' },
++      { title: 'Số PNK',      dataIndex: 'docNumber',                 width: 130 },
++      { title: 'Ngày Nhập',   dataIndex: 'docDate',                   width: 105 },
++      { title: 'Nhà CC',      render: (_, r) => r.vendor?.name || '—' },
++      { title: 'Kho Nhập',    render: (_, r) => r.warehouse?.name || '—', width: 120 },
++      { title: 'Tổng Tiền',   dataIndex: 'totalAmount', render: fmtM, align: 'right', width: 130 },
++      { title: 'Trạng Thái',  dataIndex: 'status', width: 110,
++        render: v => {
++          const MAP = { OPEN: ['Mở', 'blue'], CLOSED: ['Đã đóng', 'green'], CANCELLED: ['Đã hủy', 'red'] };
++          const [l, c] = MAP[v] || [v, 'default'];
++          return <Tag color={c}>{l}</Tag>;
++        }
++      },
++    ];
++    return (
++      <div style={{ padding: 12 }}>
++        <Spin spinning={recLoading}>
++          <Table dataSource={receipts} columns={cols} rowKey="id" size="small"
++            pagination={{ pageSize: 15, showSizeChanger: true }}
++            components={{ header: { cell: TH } }} />
++        </Spin>
++      </div>
++    );
++  }
++
++  const RENDER = { dashboard: Dashboard, current: CurrentStock, movement: Movement, receipt: Receipt };
++  const TabContent = RENDER[activeTab] || Dashboard;
++
+   return (
+-    <div>
+-      <Title level={3} style={{ marginBottom: 16 }}>Báo cáo Tồn kho</Title>
+-
+-      {PBI_URL ? (
+-        <iframe
+-          title="BC Tồn kho"
+-          src={PBI_URL}
+-          width="100%"
+-          height="800"
+-          style={{ border: 'none', borderRadius: 8 }}
+-          allowFullScreen
+-        />
+-      ) : (
+-        <Alert
+-          type="info"
+-          showIcon
+-          message="Chưa có URL nhúng Power BI"
+-          description={
+-            <ol style={{ marginBottom: 0, paddingLeft: 20 }}>
+-              <li>Mở BC_TONKHO.pbix trong Power BI Desktop</li>
+-              <li>Đăng nhập app.powerbi.com bằng tài khoản school → Upload file</li>
+-              <li>Mở report → <b>File → Embed report → Publish to web</b></li>
+-              <li>Copy URL iframe, thêm vào <code>frontend/.env.local</code>:<br/>
+-                <code>VITE_PBI_INVENTORY_URL=https://app.powerbi.com/view?r=...</code>
+-              </li>
+-              <li>Restart dev server (Ctrl+C rồi <code>npm run dev</code>)</li>
+-            </ol>
++    <div style={{ display: 'flex', flexDirection: 'column', height: 'calc(100vh - 130px)', background: '#f0f2f5', borderRadius: 2, overflow: 'hidden', border: '1px solid #e0e3ea' }}>
++
++      {/* ── Info bar ───────────────────────────────────────── */}
++      <div style={{ background: '#fff', padding: '5px 14px', borderBottom: '1px solid #e8e8e8', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexShrink: 0 }}>
++        <span style={{ fontSize: 11, color: '#888' }}>
++          Report &nbsp;/&nbsp; BC Kho &nbsp;/&nbsp; Inventory Report
++        </span>
++        <span style={{ fontSize: 11, color: '#888' }}>Last Refresh Date : {refreshTime}</span>
++      </div>
++
++      {/* ── Body ──────────────────────────────────────────── */}
++      <div style={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
++
++        {/* Left filter panel */}
++        <div style={{ width: 205, background: NAVY, flexShrink: 0, overflow: 'auto', display: 'flex', flexDirection: 'column' }}>
++          <div style={{ background: BLUE2, padding: '7px 12px', color: '#fff', fontWeight: 700, fontSize: 11, textTransform: 'uppercase', letterSpacing: 0.5 }}>
++            Dashboard Tồn Kho
++          </div>
++          <div style={{ padding: 10, borderBottom: '1px solid rgba(255,255,255,0.12)' }}>
++            <div style={{ color: '#b0c4e8', fontSize: 10, marginBottom: 5 }}>Khoảng thời gian</div>
++            <RangePicker size="small" style={{ width: '100%', marginBottom: 8 }} />
++            {['Hôm nay', 'Tuần này', 'Tháng này', 'Từ đầu tháng', 'Trong 7 ngày'].map(l => (
++              <button key={l} style={{
++                display: 'block', width: '100%', marginBottom: 3,
++                background: 'rgba(255,255,255,0.07)', border: '1px solid rgba(255,255,255,0.15)',
++                color: '#ccd7f0', fontSize: 11, padding: '4px 8px', cursor: 'pointer',
++                borderRadius: 2, textAlign: 'left',
++              }}>{l}</button>
++            ))}
++          </div>
++          <div style={{ background: BLUE2, padding: '7px 12px', color: '#fff', fontWeight: 700, fontSize: 11, textTransform: 'uppercase', letterSpacing: 0.5 }}>
++            Bộ Lọc
++          </div>
++          <div style={{ padding: 10 }}>
++            <div style={{ color: '#b0c4e8', fontSize: 10, marginBottom: 4 }}>Danh mục</div>
++            <Select size="small" defaultValue="all" style={{ width: '100%', marginBottom: 8 }}
++              options={[{ value: 'all', label: 'All' }]} />
++            <div style={{ color: '#b0c4e8', fontSize: 10, marginBottom: 4 }}>Kho</div>
++            <Select size="small" defaultValue="all" style={{ width: '100%' }}
++              options={[{ value: 'all', label: 'All' }]} />
++          </div>
++        </div>
++
++        {/* Main content */}
++        <div style={{ flex: 1, overflow: 'auto', background: '#f5f6fa' }}>
++          {loading
++            ? <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}><Spin size="large" /></div>
++            : <TabContent />
+           }
+-          style={{ marginBottom: 16 }}
+-        />
+-      )}
++        </div>
++      </div>
++
++      {/* ── Bottom tab bar ────────────────────────────────── */}
++      <div style={{ display: 'flex', alignItems: 'stretch', background: '#fff', borderTop: '1px solid #d9d9d9', height: 38, flexShrink: 0, overflow: 'hidden' }}>
++        <div style={{ display: 'flex', alignItems: 'center', padding: '0 6px', borderRight: '1px solid #e8e8e8', gap: 1, flexShrink: 0 }}>
++          <button style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#555', fontSize: 14, padding: '0 5px', lineHeight: 1 }}>&#8249;</button>
++          <button style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#555', fontSize: 14, padding: '0 5px', lineHeight: 1 }}>&#8250;</button>
++        </div>
++        <div style={{ display: 'flex', overflowX: 'auto', flex: 1 }}>
++          {TABS.map(t => (
++            <button key={t.key} onClick={() => setActiveTab(t.key)} style={{
++              background: 'none', border: 'none', cursor: 'pointer', height: '100%',
++              padding: '0 14px', fontSize: 11, whiteSpace: 'nowrap',
++              fontWeight: activeTab === t.key ? 700 : 400,
++              color:      activeTab === t.key ? NAVY : '#555',
++              borderBottom: activeTab === t.key ? `3px solid ${NAVY}` : '3px solid transparent',
++              borderRight: '1px solid #e8e8e8',
++            }}>
++              {t.label}
++            </button>
++          ))}
++        </div>
++      </div>
+     </div>
+   );
+ }
+diff --git a/frontend/src/pages/reports/SalesReport/index.jsx b/frontend/src/pages/reports/SalesReport/index.jsx
+index 38b44180..d63683e2 100644
+--- a/frontend/src/pages/reports/SalesReport/index.jsx
++++ b/frontend/src/pages/reports/SalesReport/index.jsx
+@@ -1,44 +1,344 @@
+-import { Typography, Alert } from 'antd';
++import { useEffect, useState } from 'react';
++import { DatePicker, Select, Spin, Table, Tag } from 'antd';
++import {
++  LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid,
++  Tooltip, Legend, ResponsiveContainer, PieChart, Pie, Cell,
++} from 'recharts';
++import { fetchSalesReport } from '../../../api/reportsClient';
++import axiosClient from '../../../api/axiosClient';
+ 
+-const { Title } = Typography;
++const { RangePicker } = DatePicker;
+ 
+-// URL nhung PowerBI: lay tu app.powerbi.com -> File -> Embed report -> Publish to web
+-// Dan vao VITE_PBI_SALES_URL trong frontend/.env.local hoac sua truc tiep o day
+-const PBI_URL = import.meta.env.VITE_PBI_SALES_URL || '';
++const NAVY   = '#1a3877';
++const BLUE2  = '#2451a3';
++const COLORS = ['#1890ff', '#52c41a', '#faad14', '#f5222d', '#722ed1', '#13c2c2', '#eb2f96', '#fa8c16'];
++
++const STATUS_LABEL = {
++  PENDING:   ['Chờ xử lý', 'orange'],
++  CONFIRMED: ['Đã xác nhận', 'blue'],
++  CLOSED:    ['Hoàn thành', 'green'],
++  CANCELLED: ['Đã hủy', 'red'],
++};
++
++function fmtM(v) {
++  if (!v && v !== 0) return '—';
++  const n = parseFloat(v) || 0;
++  if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(2)} tỷ`;
++  if (n >= 1_000_000)     return `${(n / 1_000_000).toFixed(0)} triệu`;
++  return n.toLocaleString('vi-VN');
++}
++
++function nowStr() {
++  const d = new Date();
++  return `${d.getDate().toString().padStart(2,'0')}/${(d.getMonth()+1).toString().padStart(2,'0')}/${d.getFullYear()} ${d.getHours().toString().padStart(2,'0')}:${d.getMinutes().toString().padStart(2,'0')}`;
++}
++
++const TABS = [
++  { key: 'dashboard',    label: 'DASHBOARD' },
++  { key: 'by_customer',  label: '5.1.1 DOANH SỐ THEO KHÁCH HÀNG' },
++  { key: 'by_order',     label: '5.1.2 CHI TIẾT ĐƠN HÀNG' },
++  { key: 'by_product',   label: '5.1.3 TOP SẢN PHẨM' },
++  { key: 'by_month',     label: '5.1.4 DOANH SỐ THEO THÁNG' },
++];
++
++const TH = (props) => (
++  <th {...props} style={{
++    ...props.style, background: NAVY, color: '#fff',
++    fontWeight: 600, fontSize: 12, padding: '6px 8px',
++  }} />
++);
+ 
+ export default function SalesReportPage() {
++  const [data,         setData]         = useState(null);
++  const [orders,       setOrders]       = useState([]);
++  const [loading,      setLoading]      = useState(true);
++  const [ordLoading,   setOrdLoading]   = useState(false);
++  const [activeTab,    setActiveTab]    = useState('dashboard');
++  const refreshTime = nowStr();
++
++  useEffect(() => {
++    fetchSalesReport()
++      .then(setData)
++      .catch(console.error)
++      .finally(() => setLoading(false));
++  }, []);
++
++  useEffect(() => {
++    if (activeTab === 'by_order' && orders.length === 0) {
++      setOrdLoading(true);
++      axiosClient.get('/sales-orders')
++        .then(r => setOrders(r.data?.data || []))
++        .catch(console.error)
++        .finally(() => setOrdLoading(false));
++    }
++  }, [activeTab]);
++
++  const summary    = data?.summary || {};
++  const monthly    = data?.monthly  || [];
++  const topProd    = data?.top_products  || [];
++  const topCust    = data?.top_customers || [];
++  const stages     = data?.stages  || [];
++
++  const monthChart = monthly.map(r => ({
++    label: `T${r.thang}/${String(r.nam).slice(2)}`,
++    'Doanh số': parseFloat(r.doanh_so) || 0,
++    'Số đơn':   parseInt(r.so_don)     || 0,
++  }));
++  const prodChart  = topProd.map(r => ({
++    name:      r.product_name?.length > 28 ? r.product_name.slice(0, 26) + '…' : r.product_name,
++    'Doanh số': parseFloat(r.doanh_so) || 0,
++  }));
++  const stageChart = stages.map(r => ({ name: r.order_stage, value: parseInt(r.so_don) || 0 }));
++
++  // ─── Tab renderers ────────────────────────────────────────────
++
++  function Dashboard() {
++    return (
++      <div style={{ padding: 12 }}>
++        {/* KPI tiles */}
++        <div style={{ display: 'flex', gap: 10, marginBottom: 12 }}>
++          {[
++            { label: 'Tổng Doanh Số',     val: fmtM(summary.tong_doanh_so),       unit: 'VNĐ', color: '#1890ff' },
++            { label: 'Tổng Đơn Hàng',     val: summary.tong_don,                   unit: 'đơn', color: '#52c41a' },
++            { label: 'Tổng SL Sản Phẩm',  val: Number(summary.tong_sl||0).toLocaleString(), unit: 'sp', color: '#faad14' },
++            { label: 'Doanh Số Trả Hàng', val: fmtM(summary.tong_tra_hang),        unit: 'VNĐ', color: '#f5222d' },
++          ].map(k => (
++            <div key={k.label} style={{
++              flex: 1, background: '#fff', border: '1px solid #e8e8e8',
++              borderTop: `3px solid ${k.color}`, borderRadius: 3, padding: '10px 14px',
++            }}>
++              <div style={{ fontSize: 10, color: '#666', textTransform: 'uppercase', letterSpacing: 0.3 }}>{k.label}</div>
++              <div style={{ fontSize: 22, fontWeight: 700, color: k.color, lineHeight: 1.3 }}>{k.val}</div>
++              <div style={{ fontSize: 10, color: '#999' }}>{k.unit}</div>
++            </div>
++          ))}
++        </div>
++
++        <div style={{ display: 'flex', gap: 10 }}>
++          <div style={{ flex: 2, background: '#fff', border: '1px solid #e8e8e8', borderRadius: 3, padding: '10px 14px' }}>
++            <div style={{ fontSize: 11, fontWeight: 700, color: NAVY, textTransform: 'uppercase', marginBottom: 8 }}>
++              Doanh Số Theo Tháng
++            </div>
++            <ResponsiveContainer width="100%" height={210}>
++              <LineChart data={monthChart}>
++                <CartesianGrid strokeDasharray="3 3" />
++                <XAxis dataKey="label" tick={{ fontSize: 10 }} />
++                <YAxis tickFormatter={fmtM} tick={{ fontSize: 10 }} width={75} />
++                <Tooltip formatter={v => [fmtM(v) + ' VNĐ', 'Doanh số']} />
++                <Line type="monotone" dataKey="Doanh số" stroke="#1890ff" strokeWidth={2} dot={false} />
++              </LineChart>
++            </ResponsiveContainer>
++          </div>
++          <div style={{ flex: 1, background: '#fff', border: '1px solid #e8e8e8', borderRadius: 3, padding: '10px 14px' }}>
++            <div style={{ fontSize: 11, fontWeight: 700, color: NAVY, textTransform: 'uppercase', marginBottom: 8 }}>
++              Phân Bố Trạng Thái Đơn
++            </div>
++            <ResponsiveContainer width="100%" height={210}>
++              <PieChart>
++                <Pie data={stageChart} dataKey="value" nameKey="name" cx="50%" cy="42%" outerRadius={72}
++                  label={({ percent }) => `${(percent*100).toFixed(0)}%`} labelLine={false}>
++                  {stageChart.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
++                </Pie>
++                <Tooltip />
++                <Legend iconSize={9} wrapperStyle={{ fontSize: 10 }} />
++              </PieChart>
++            </ResponsiveContainer>
++          </div>
++        </div>
++      </div>
++    );
++  }
++
++  function ByCustomer() {
++    const cols = [
++      { title: 'STT',           render: (_, __, i) => i + 1,       width: 45, align: 'center' },
++      { title: 'Mã KH',         dataIndex: 'customer_code',         width: 90 },
++      { title: 'Tên Khách Hàng',dataIndex: 'customer_name' },
++      { title: 'Doanh Số (VNĐ)',dataIndex: 'doanh_so', render: fmtM, sorter: (a,b) => a.doanh_so - b.doanh_so, defaultSortOrder: 'descend' },
++      { title: 'Số Đơn Hàng',   dataIndex: 'so_don',   width: 110, align: 'right' },
++    ];
++    return (
++      <div style={{ padding: 12 }}>
++        <div style={{ background: '#fff', padding: '10px 14px', border: '1px solid #e8e8e8', borderRadius: 3, marginBottom: 10 }}>
++          <div style={{ fontSize: 11, fontWeight: 700, color: NAVY, textTransform: 'uppercase', marginBottom: 8 }}>
++            Top Khách Hàng — Doanh Số
++          </div>
++          <ResponsiveContainer width="100%" height={200}>
++            <BarChart data={topCust.map(r => ({ name: r.customer_name?.slice(0,20), 'Doanh số': parseFloat(r.doanh_so)||0 }))} layout="vertical">
++              <CartesianGrid strokeDasharray="3 3" />
++              <XAxis type="number" tickFormatter={fmtM} tick={{ fontSize: 10 }} />
++              <YAxis type="category" dataKey="name" width={140} tick={{ fontSize: 10 }} />
++              <Tooltip formatter={v => [fmtM(v) + ' VNĐ', 'Doanh số']} />
++              <Bar dataKey="Doanh số" fill={BLUE2} />
++            </BarChart>
++          </ResponsiveContainer>
++        </div>
++        <Table dataSource={topCust} columns={cols} rowKey="customer_code" size="small"
++          pagination={false} components={{ header: { cell: TH } }} />
++      </div>
++    );
++  }
++
++  function ByOrder() {
++    const cols = [
++      { title: 'STT',        render: (_, __, i) => i + 1,  width: 45, align: 'center' },
++      { title: 'Số ĐH',      dataIndex: 'docNumber',        width: 130 },
++      { title: 'Ngày ĐH',    dataIndex: 'docDate',          width: 105 },
++      { title: 'Khách Hàng', render: (_, r) => r.customer?.name || '—' },
++      { title: 'Kho',        render: (_, r) => r.warehouse?.name || '—', width: 120 },
++      { title: 'Tổng Tiền',  dataIndex: 'totalAmount', render: fmtM, align: 'right', width: 120 },
++      { title: 'Trạng Thái', dataIndex: 'status', width: 120,
++        render: v => { const [l,c] = STATUS_LABEL[v] || [v,'default']; return <Tag color={c}>{l}</Tag>; } },
++    ];
++    return (
++      <div style={{ padding: 12 }}>
++        <Spin spinning={ordLoading}>
++          <Table dataSource={orders} columns={cols} rowKey="id" size="small"
++            pagination={{ pageSize: 15, showSizeChanger: true }}
++            components={{ header: { cell: TH } }} />
++        </Spin>
++      </div>
++    );
++  }
++
++  function ByProduct() {
++    const cols = [
++      { title: 'STT',         render: (_, __, i) => i + 1,      width: 45, align: 'center' },
++      { title: 'Mã SP',       dataIndex: 'product_code',         width: 90 },
++      { title: 'Tên Sản Phẩm',dataIndex: 'product_name' },
++      { title: 'Doanh Số (VNĐ)',dataIndex: 'doanh_so', render: fmtM, sorter: (a,b) => a.doanh_so - b.doanh_so, defaultSortOrder: 'descend' },
++      { title: 'Số Lượng',    dataIndex: 'so_luong', render: v => Number(v).toLocaleString(), width: 100, align: 'right' },
++    ];
++    return (
++      <div style={{ padding: 12 }}>
++        <div style={{ background: '#fff', padding: '10px 14px', border: '1px solid #e8e8e8', borderRadius: 3, marginBottom: 10 }}>
++          <div style={{ fontSize: 11, fontWeight: 700, color: NAVY, textTransform: 'uppercase', marginBottom: 8 }}>
++            Top 10 Sản Phẩm — Doanh Số
++          </div>
++          <ResponsiveContainer width="100%" height={220}>
++            <BarChart data={prodChart} layout="vertical">
++              <CartesianGrid strokeDasharray="3 3" />
++              <XAxis type="number" tickFormatter={fmtM} tick={{ fontSize: 10 }} />
++              <YAxis type="category" dataKey="name" width={165} tick={{ fontSize: 10 }} />
++              <Tooltip formatter={v => [fmtM(v) + ' VNĐ', 'Doanh số']} />
++              <Bar dataKey="Doanh số" fill={NAVY} />
++            </BarChart>
++          </ResponsiveContainer>
++        </div>
++        <Table dataSource={topProd} columns={cols} rowKey="product_code" size="small"
++          pagination={false} components={{ header: { cell: TH } }} />
++      </div>
++    );
++  }
++
++  function ByMonth() {
++    const cols = [
++      { title: 'STT',    render: (_, __, i) => i + 1,             width: 45, align: 'center' },
++      { title: 'Tháng',  render: r => `Tháng ${r.thang}/${r.nam}`, width: 120 },
++      { title: 'Doanh Số (VNĐ)',  dataIndex: 'doanh_so', render: fmtM, align: 'right' },
++      { title: 'Số Đơn Hàng',     dataIndex: 'so_don',   align: 'right', width: 110 },
++      { title: 'Số Lượng SP',     dataIndex: 'so_luong', render: v => Number(v||0).toLocaleString(), align: 'right', width: 110 },
++    ];
++    return (
++      <div style={{ padding: 12 }}>
++        <div style={{ background: '#fff', padding: '10px 14px', border: '1px solid #e8e8e8', borderRadius: 3, marginBottom: 10 }}>
++          <div style={{ fontSize: 11, fontWeight: 700, color: NAVY, textTransform: 'uppercase', marginBottom: 8 }}>
++            Xu Hướng Doanh Số Theo Tháng
++          </div>
++          <ResponsiveContainer width="100%" height={200}>
++            <LineChart data={monthChart}>
++              <CartesianGrid strokeDasharray="3 3" />
++              <XAxis dataKey="label" tick={{ fontSize: 10 }} />
++              <YAxis tickFormatter={fmtM} tick={{ fontSize: 10 }} width={75} />
++              <Tooltip formatter={v => [fmtM(v) + ' VNĐ', 'Doanh số']} />
++              <Legend wrapperStyle={{ fontSize: 11 }} />
++              <Line type="monotone" dataKey="Doanh số" stroke="#1890ff" strokeWidth={2} dot />
++            </LineChart>
++          </ResponsiveContainer>
++        </div>
++        <Table dataSource={monthly} columns={cols} rowKey={r => `${r.nam}-${r.thang}`} size="small"
++          pagination={false} components={{ header: { cell: TH } }} />
++      </div>
++    );
++  }
++
++  const RENDER = { dashboard: Dashboard, by_customer: ByCustomer, by_order: ByOrder, by_product: ByProduct, by_month: ByMonth };
++  const TabContent = RENDER[activeTab] || Dashboard;
++
+   return (
+-    <div>
+-      <Title level={3} style={{ marginBottom: 16 }}>Báo cáo Bán hàng</Title>
+-
+-      {PBI_URL ? (
+-        <iframe
+-          title="BC Bán hàng"
+-          src={PBI_URL}
+-          width="100%"
+-          height="800"
+-          style={{ border: 'none', borderRadius: 8 }}
+-          allowFullScreen
+-        />
+-      ) : (
+-        <Alert
+-          type="info"
+-          showIcon
+-          message="Chưa có URL nhúng Power BI"
+-          description={
+-            <ol style={{ marginBottom: 0, paddingLeft: 20 }}>
+-              <li>Mở BC_BANHANG_FULL.pbix trong Power BI Desktop</li>
+-              <li>Đăng nhập app.powerbi.com bằng tài khoản school → Upload file</li>
+-              <li>Mở report → <b>File → Embed report → Publish to web</b></li>
+-              <li>Copy URL iframe, thêm vào <code>frontend/.env.local</code>:<br/>
+-                <code>VITE_PBI_SALES_URL=https://app.powerbi.com/view?r=...</code>
+-              </li>
+-              <li>Restart dev server (Ctrl+C rồi <code>npm run dev</code>)</li>
+-            </ol>
++    <div style={{ display: 'flex', flexDirection: 'column', height: 'calc(100vh - 130px)', background: '#f0f2f5', borderRadius: 2, overflow: 'hidden', border: '1px solid #e0e3ea' }}>
++
++      {/* ── Info bar ──────────────────────────────────────── */}
++      <div style={{ background: '#fff', padding: '5px 14px', borderBottom: '1px solid #e8e8e8', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexShrink: 0 }}>
++        <span style={{ fontSize: 11, color: '#888' }}>
++          Report &nbsp;/&nbsp; BC Bán hàng &nbsp;/&nbsp; SellOut Report
++        </span>
++        <span style={{ fontSize: 11, color: '#888' }}>Last Refresh Date : {refreshTime}</span>
++      </div>
++
++      {/* ── Body: left panel + content ────────────────────── */}
++      <div style={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
++
++        {/* Left filter panel */}
++        <div style={{ width: 205, background: NAVY, flexShrink: 0, overflow: 'auto', display: 'flex', flexDirection: 'column' }}>
++          <div style={{ background: BLUE2, padding: '7px 12px', color: '#fff', fontWeight: 700, fontSize: 11, textTransform: 'uppercase', letterSpacing: 0.5 }}>
++            Dashboard Bán Hàng
++          </div>
++          <div style={{ padding: 10, borderBottom: '1px solid rgba(255,255,255,0.12)' }}>
++            <div style={{ color: '#b0c4e8', fontSize: 10, marginBottom: 5 }}>Khoảng thời gian</div>
++            <RangePicker size="small" style={{ width: '100%', marginBottom: 8 }} />
++            {['Hôm nay', 'Tuần này', 'Tháng này', 'Từ đầu tháng', 'Trong 7 ngày'].map(l => (
++              <button key={l} style={{
++                display: 'block', width: '100%', marginBottom: 3,
++                background: 'rgba(255,255,255,0.07)', border: '1px solid rgba(255,255,255,0.15)',
++                color: '#ccd7f0', fontSize: 11, padding: '4px 8px', cursor: 'pointer',
++                borderRadius: 2, textAlign: 'left',
++              }}>{l}</button>
++            ))}
++          </div>
++          <div style={{ background: BLUE2, padding: '7px 12px', color: '#fff', fontWeight: 700, fontSize: 11, textTransform: 'uppercase', letterSpacing: 0.5 }}>
++            Phân Cấp Bán Hàng
++          </div>
++          <div style={{ padding: 10 }}>
++            <div style={{ color: '#b0c4e8', fontSize: 10, marginBottom: 4 }}>Khách hàng</div>
++            <Select size="small" defaultValue="all" style={{ width: '100%', marginBottom: 8 }}
++              options={[{ value: 'all', label: 'All' }]} />
++            <div style={{ color: '#b0c4e8', fontSize: 10, marginBottom: 4 }}>Sản phẩm</div>
++            <Select size="small" defaultValue="all" style={{ width: '100%' }}
++              options={[{ value: 'all', label: 'All' }]} />
++          </div>
++        </div>
++
++        {/* Main content */}
++        <div style={{ flex: 1, overflow: 'auto', background: '#f5f6fa' }}>
++          {loading
++            ? <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}><Spin size="large" /></div>
++            : <TabContent />
+           }
+-          style={{ marginBottom: 16 }}
+-        />
+-      )}
++        </div>
++      </div>
++
++      {/* ── Bottom tab bar ────────────────────────────────── */}
++      <div style={{ display: 'flex', alignItems: 'stretch', background: '#fff', borderTop: '1px solid #d9d9d9', height: 38, flexShrink: 0, overflow: 'hidden' }}>
++        <div style={{ display: 'flex', alignItems: 'center', padding: '0 6px', borderRight: '1px solid #e8e8e8', gap: 1, flexShrink: 0 }}>
++          <button style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#555', fontSize: 14, padding: '0 5px', lineHeight: 1 }}>&#8249;</button>
++          <button style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#555', fontSize: 14, padding: '0 5px', lineHeight: 1 }}>&#8250;</button>
++        </div>
++        <div style={{ display: 'flex', overflowX: 'auto', flex: 1 }}>
++          {TABS.map(t => (
++            <button key={t.key} onClick={() => setActiveTab(t.key)} style={{
++              background: 'none', border: 'none', cursor: 'pointer', height: '100%',
++              padding: '0 14px', fontSize: 11, whiteSpace: 'nowrap',
++              fontWeight: activeTab === t.key ? 700 : 400,
++              color:      activeTab === t.key ? NAVY : '#555',
++              borderBottom: activeTab === t.key ? `3px solid ${NAVY}` : '3px solid transparent',
++              borderRight: '1px solid #e8e8e8',
++            }}>
++              {t.label}
++            </button>
++          ))}
++        </div>
++      </div>
+     </div>
+   );
+ }
+diff --git a/frontend/src/routes/AppRoutes.jsx b/frontend/src/routes/AppRoutes.jsx
+index dab2672e..76411769 100644
+--- a/frontend/src/routes/AppRoutes.jsx
++++ b/frontend/src/routes/AppRoutes.jsx
+@@ -51,6 +51,7 @@ import PlaceholderPage from '../components/PlaceholderPage';
+ import ReportPlaceholderPage from '../components/ReportPlaceholderPage';
+ import SalesReportPage from '../pages/reports/SalesReport';
+ import InventoryReportPage from '../pages/reports/InventoryReport';
++import CubeReportPage from '../pages/reports/CubeReport';
+ 
+ export default function AppRoutes() {
+   return (
+@@ -106,6 +107,7 @@ export default function AppRoutes() {
+             {/* Module rong cho Nhi (PowerBI) - khong co API/du lieu, xem tonghop.md Nhom 7 */}
+             <Route path="/reports/sales" element={<SalesReportPage />} />
+             <Route path="/reports/inventory" element={<InventoryReportPage />} />
++            <Route path="/reports/cube" element={<CubeReportPage />} />
+             <Route path="/reports/purchase" element={<ReportPlaceholderPage title="Báo cáo mua hàng" />} />
+             <Route path="/reports/catalog" element={<ReportPlaceholderPage title="Báo cáo danh mục" />} />
+ 

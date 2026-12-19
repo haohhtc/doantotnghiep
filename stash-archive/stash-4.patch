@@ -1,0 +1,46 @@
+﻿diff --git a/frontend/src/components/AppLayout.jsx b/frontend/src/components/AppLayout.jsx
+index fb984547..15c3bfca 100644
+--- a/frontend/src/components/AppLayout.jsx
++++ b/frontend/src/components/AppLayout.jsx
+@@ -1,7 +1,7 @@
+ import { Layout, Menu } from 'antd';
+ import {
+   HomeOutlined, AppstoreOutlined, InboxOutlined, ShoppingCartOutlined,
+-  DatabaseOutlined, SafetyOutlined,
++  DatabaseOutlined, SafetyOutlined, BarChartOutlined,
+ } from '@ant-design/icons';
+ import { Link, Outlet, useLocation } from 'react-router-dom';
+ 
+@@ -22,6 +22,12 @@ const menuItems = [
+   { key: '/goods-receipts', icon: <InboxOutlined />, label: <Link to="/goods-receipts">Nhap hang</Link> },
+   { key: '/sales-orders', icon: <ShoppingCartOutlined />, label: <Link to="/sales-orders">Ban hang</Link> },
+   { key: '/stock', icon: <DatabaseOutlined />, label: <Link to="/stock">Ton kho</Link> },
++  {
++    key: 'bao-cao', icon: <BarChartOutlined />, label: 'Bao cao',
++    children: [
++      { key: '/reports/cube', label: <Link to="/reports/cube">BC Cube (Realtime)</Link> },
++    ],
++  },
+   {
+     key: 'he-thong', icon: <SafetyOutlined />, label: 'He thong',
+     children: [
+diff --git a/frontend/src/routes/AppRoutes.jsx b/frontend/src/routes/AppRoutes.jsx
+index 4dbfc2fa..97ae1d7a 100644
+--- a/frontend/src/routes/AppRoutes.jsx
++++ b/frontend/src/routes/AppRoutes.jsx
+@@ -11,6 +11,7 @@ import StockPage from '../pages/inventory/Stock';
+ import UsersPage from '../pages/system/Users';
+ import RolesPage from '../pages/system/Roles';
+ import PlaceholderPage from '../components/PlaceholderPage';
++import CubeReportPage from '../pages/reports/CubeReport';
+ 
+ // TODO: boc cac route ben trong AppLayout bang 1 ProtectedRoute kiem tra JWT con han hay khong.
+ export default function AppRoutes() {
+@@ -29,6 +30,7 @@ export default function AppRoutes() {
+           <Route path="/stock" element={<StockPage />} />
+           <Route path="/users" element={<UsersPage />} />
+           <Route path="/roles" element={<RolesPage />} />
++          <Route path="/reports/cube" element={<CubeReportPage />} />
+         </Route>
+       </Routes>
+     </BrowserRouter>

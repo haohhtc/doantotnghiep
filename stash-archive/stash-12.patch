@@ -1,0 +1,429 @@
+﻿diff --git a/etl/config/db_config.py b/etl/config/db_config.py
+index d414ea0e..4d661e84 100644
+--- a/etl/config/db_config.py
++++ b/etl/config/db_config.py
+@@ -1 +1,32 @@
+-# TODO: doc OLTP_DB_* / DW_DB_* tu .env, tao SQLAlchemy engine cho 2 nguon (OLTP, DW)
++"""
++Đọc biến môi trường DB từ .env và trả về SQLAlchemy engine cho OLTP và DW.
++Chạy từ thư mục gốc dự án: python -m etl.run_etl
++"""
++import os
++from dotenv import load_dotenv
++from sqlalchemy import create_engine, text
++
++load_dotenv()
++
++def _mysql_url(host, port, db, user, pw):
++    return f"mysql+pymysql://{user}:{pw}@{host}:{port}/{db}?charset=utf8mb4"
++
++def get_oltp_engine():
++    url = _mysql_url(
++        host=os.getenv("OLTP_DB_HOST", "localhost"),
++        port=os.getenv("OLTP_DB_PORT", "3306"),
++        db=os.getenv("OLTP_DB_NAME", "erp_qlkho_oltp"),
++        user=os.getenv("OLTP_DB_USER", "erp_user"),
++        pw=os.getenv("OLTP_DB_PASSWORD", "erp_password"),
++    )
++    return create_engine(url, pool_pre_ping=True)
++
++def get_dw_engine():
++    url = _mysql_url(
++        host=os.getenv("DW_DB_HOST", "localhost"),
++        port=os.getenv("DW_DB_PORT", "3307"),
++        db=os.getenv("DW_DB_NAME", "erp_qlkho_dw"),
++        user=os.getenv("DW_DB_USER", "erp_user"),
++        pw=os.getenv("DW_DB_PASSWORD", "erp_password"),
++    )
++    return create_engine(url, pool_pre_ping=True)
+diff --git a/etl/extract/extract_oltp.py b/etl/extract/extract_oltp.py
+index 98a44b2f..86ac1eb0 100644
+--- a/etl/extract/extract_oltp.py
++++ b/etl/extract/extract_oltp.py
+@@ -1,2 +1,142 @@
+-# TODO: extract du lieu tu MySQL OLTP (product, supplier, warehouse, goods_receipt,
+-# sales_order, stock_transaction...) - xem docs/03-database/erd-oltp.md
++"""
++Extract toàn bộ dữ liệu bán hàng từ OLTP (erp_qlkho_oltp) vào DataFrame.
++Mỗi dòng = 1 sales_order_detail với đầy đủ join dimension.
++"""
++import pandas as pd
++from etl.config.db_config import get_oltp_engine
++
++_SALES_SQL = """
++SELECT
++    /* ── Sales Order header ── */
++    so.id                                           AS so_id,
++    sod.id                                          AS so_detail_id,
++    so.doc_number                                   AS so_order_number,
++    so.doc_date                                     AS so_order_date,
++    YEAR(so.doc_date)                               AS so_order_year,
++    MONTH(so.doc_date)                              AS so_order_month,
++    so.status                                       AS so_order_status,
++    CASE so.status
++        WHEN 'PENDING'   THEN 'Chờ duyệt'
++        WHEN 'CONFIRMED' THEN 'Đã xác nhận'
++        WHEN 'CANCELLED' THEN 'Đã hủy'
++        ELSE so.status
++    END                                             AS so_order_status_vn,
++    CASE so.status
++        WHEN 'PENDING'   THEN '🟡'
++        WHEN 'CONFIRMED' THEN '🟢'
++        WHEN 'CANCELLED' THEN '🔴'
++        ELSE '⚪'
++    END                                             AS sos_order_status_icon_vn,
++    'Bán hàng'                                      AS sos_order_type_vn,
++    'SALES ORDER'                                   AS source_type,
++
++    /* ── Product ── */
++    p.code                                          AS product_code,
++    p.name                                          AS product_name,
++    COALESCE(u_sale.code, u_sod.code)               AS product_uom_code,
++    pc.code                                         AS category_code,
++    pc.name                                         AS category_name,
++    pc_parent.code                                  AS parent_category_code,
++    pc_parent.name                                  AS parent_category_name,
++    pg_sub.group_code                               AS product_group_code,
++    pg_sub.group_name                               AS product_group_name,
++
++    /* ── Customer ── */
++    c.code                                          AS customer_code,
++    c.name                                          AS customer_name,
++    c.address                                       AS customer_address,
++    pr.name                                         AS customer_province,
++    dt.name                                         AS customer_district,
++    w.name                                          AS customer_ward,
++    cc.code                                         AS customer_channel_code,
++    cc.name                                         AS customer_channel_name,
++    cg_sub.group_code                               AS customer_group_code,
++    cg_sub.group_name                               AS customer_group_name,
++
++    /* ── Branch / Distributor ── */
++    b.code                                          AS branch_code,
++    b.name                                          AS branch_name,
++
++    /* ── Sales Territory ── */
++    reg.name                                        AS region_name,
++    sz.name                                         AS selling_zone_name,
++    b.name                                          AS branch_territory_name,
++    rm.code                                         AS route_code,
++    rm.name                                         AS route_name,
++    rm.selling_category                             AS selling_category_code,
++
++    /* ── Salesman ── */
++    sal.username                                    AS salesperson_code,
++    sal.full_name                                   AS salesperson_name,
++    sup.username                                    AS supervisor_code,
++    sup.full_name                                   AS supervisor_name,
++
++    /* ── Warehouse ── */
++    wh.code                                         AS warehouse_code,
++
++    /* ── Quantity & Amount ── */
++    sod.quantity                                    AS quantity,
++    sod.unit_price                                  AS unit_price,
++    sod.amount                                      AS line_amount,
++    COALESCE(tg.rate_percent, 0)                    AS tax_rate,
++    ROUND(sod.amount * COALESCE(tg.rate_percent, 0) / 100, 2)       AS tax_amount,
++    sod.amount + ROUND(sod.amount * COALESCE(tg.rate_percent, 0) / 100, 2) AS line_amount_after_tax,
++    0.00                                            AS discount_amount,
++    sod.amount                                      AS line_amount_before_discount,
++
++    /* ── Invoice ── */
++    inv.invoice_number,
++    inv.invoice_date,
++    ii.line_total                                   AS invoice_line_total,
++
++    /* ── Delivery Order ── */
++    dov.doc_number                                  AS delivery_number,
++    dov.doc_date                                    AS delivery_date,
++    doi.quantity                                    AS delivery_quantity
++
++FROM sales_order_detail   sod
++JOIN  sales_order         so   ON sod.sales_order_id  = so.id
++JOIN  product             p    ON sod.product_id      = p.id
++JOIN  product_category    pc   ON p.category_id       = pc.id
++LEFT JOIN product_category pc_parent ON pc.parent_id  = pc_parent.id
++LEFT JOIN uom              u_sale ON p.sale_uom_id    = u_sale.id
++LEFT JOIN uom              u_sod  ON sod.uom_id       = u_sod.id
++LEFT JOIN tax_group        tg     ON p.sale_tax_group_id = tg.id
++/* Product group (M:N - lấy nhóm đầu tiên) */
++LEFT JOIN (
++    SELECT pgi.product_id, pg.code AS group_code, pg.name AS group_name
++    FROM product_group_item pgi
++    JOIN product_group pg ON pgi.product_group_id = pg.id
++) pg_sub ON pg_sub.product_id = p.id
++JOIN  customer             c   ON so.customer_id      = c.id
++LEFT JOIN province         pr  ON c.province_id       = pr.id
++LEFT JOIN district         dt  ON c.district_id       = dt.id
++LEFT JOIN ward             w   ON c.ward_id           = w.id
++LEFT JOIN customer_channel cc  ON c.channel_id        = cc.id
++/* customer_group: M:N through customer_group_member - take first group */
++LEFT JOIN (
++    SELECT cgm.customer_id, cg.code AS group_code, cg.name AS group_name
++    FROM customer_group_member cgm
++    JOIN customer_group cg ON cgm.customer_group_id = cg.id
++) cg_sub ON cg_sub.customer_id = c.id
++LEFT JOIN branch           b   ON c.branch_id         = b.id
++LEFT JOIN user             sal ON so.salesman_id       = sal.id
++LEFT JOIN route_master     rm  ON so.route_master_id  = rm.id
++LEFT JOIN selling_zone     sz  ON rm.selling_zone_id  = sz.id
++LEFT JOIN region           reg ON sz.region_id        = reg.id
++LEFT JOIN user             sup ON rm.manage_by_id     = sup.id
++JOIN  warehouse            wh  ON so.warehouse_id     = wh.id
++LEFT JOIN invoice          inv ON inv.sales_order_id  = so.id
++LEFT JOIN invoice_item     ii  ON ii.invoice_id       = inv.id
++                               AND ii.product_id      = sod.product_id
++LEFT JOIN delivery_order   dov ON dov.sales_order_id  = so.id
++LEFT JOIN delivery_order_item doi ON doi.delivery_order_id = dov.id
++                                  AND doi.product_id  = sod.product_id
++"""
++
++def extract_sales() -> pd.DataFrame:
++    """Trả về DataFrame với mỗi dòng = 1 sales_order_detail."""
++    engine = get_oltp_engine()
++    with engine.connect() as conn:
++        df = pd.read_sql(_SALES_SQL, conn)
++    return df
+diff --git a/etl/load/load_dw.py b/etl/load/load_dw.py
+index e007e8a7..ca2e81b0 100644
+--- a/etl/load/load_dw.py
++++ b/etl/load/load_dw.py
+@@ -1 +1,77 @@
+-# TODO: load DataFrame da transform vao MySQL Data Warehouse (dimension + fact tables)
++"""
++Load dữ liệu đã transform vào MySQL Data Warehouse (erp_qlkho_dw).
++Dùng INSERT IGNORE (unique key uk_fact_sellout_detail) để idempotent.
++"""
++import pandas as pd
++from sqlalchemy import text
++from etl.config.db_config import get_dw_engine
++from etl.transform.transform_sales import FACT_SELLOUT_COLS
++
++
++def load_fact_sellout(df: pd.DataFrame) -> int:
++    """
++    Load DataFrame vào fact_sellout.
++    Trả về số dòng được insert.
++    Dùng INSERT IGNORE → chạy nhiều lần an toàn (idempotent theo so_detail_id).
++    """
++    dw = get_dw_engine()
++
++    # Chỉ giữ cột cần thiết, theo đúng thứ tự
++    existing = [c for c in FACT_SELLOUT_COLS if c in df.columns]
++    df_load = df[existing].copy()
++
++    # Thay NaN → None để MySQL không bị lỗi
++    df_load = df_load.where(pd.notnull(df_load), None)
++
++    rows_inserted = 0
++    with dw.begin() as conn:
++        # INSERT IGNORE dùng raw SQL để tận dụng unique key
++        cols = ", ".join(f"`{c}`" for c in existing)
++        placeholders = ", ".join(f":{c}" for c in existing)
++        sql = text(
++            f"INSERT IGNORE INTO fact_sellout ({cols}) VALUES ({placeholders})"
++        )
++        for _, row in df_load.iterrows():
++            result = conn.execute(sql, row.to_dict())
++            rows_inserted += result.rowcount
++
++        # Cập nhật last_date_refresh
++        conn.execute(text(
++            "INSERT INTO last_date_refresh (id, last_date_updated) "
++            "VALUES (1, NOW()) ON DUPLICATE KEY UPDATE last_date_updated = NOW()"
++        ))
++
++    return rows_inserted
++
++
++def load_dim_time(start_year: int = 2020, end_year: int = 2030):
++    """
++    Seed dim_time từ start_year đến end_year nếu chưa có.
++    Chạy 1 lần khi khởi tạo DWH.
++    """
++    import datetime
++    dw = get_dw_engine()
++    rows = []
++    d = datetime.date(start_year, 1, 1)
++    end = datetime.date(end_year, 12, 31)
++    while d <= end:
++        rows.append({
++            "time_key": int(d.strftime("%Y%m%d")),
++            "full_date": d,
++            "day": d.day,
++            "month": d.month,
++            "quarter": (d.month - 1) // 3 + 1,
++            "year": d.year,
++            "day_of_week": d.isoweekday(),
++            "is_weekend": d.isoweekday() >= 6,
++        })
++        d += datetime.timedelta(days=1)
++
++    df_time = pd.DataFrame(rows)
++    with dw.begin() as conn:
++        for _, row in df_time.iterrows():
++            conn.execute(text(
++                "INSERT IGNORE INTO dim_time "
++                "(time_key,full_date,day,month,quarter,year,day_of_week,is_weekend) "
++                "VALUES (:time_key,:full_date,:day,:month,:quarter,:year,:day_of_week,:is_weekend)"
++            ), row.to_dict())
+diff --git a/etl/run_etl.py b/etl/run_etl.py
+index 860ee078..5802ea92 100644
+--- a/etl/run_etl.py
++++ b/etl/run_etl.py
+@@ -1,2 +1,58 @@
+-# Entry point: goi extract -> transform -> load theo thu tu.
+-# TODO: implement pipeline chinh o day (co the dung Airflow/cron sau nay, hien tai chay tay: `python run_etl.py`)
++"""
++Entry point ETL pipeline.
++Chạy: python -m etl.run_etl   (từ thư mục gốc dự án)
++
++Thứ tự: Extract OLTP → Transform → Load DW → In kết quả.
++"""
++import logging
++import sys
++
++# Fix Unicode output on Windows terminals (cp1252 → utf-8)
++if hasattr(sys.stdout, "reconfigure"):
++    try:
++        sys.stdout.reconfigure(encoding="utf-8")
++    except Exception:
++        pass
++
++logging.basicConfig(
++    level=logging.INFO,
++    format="%(asctime)s [%(levelname)s] %(message)s",
++    handlers=[logging.StreamHandler(sys.stdout)],
++)
++log = logging.getLogger(__name__)
++
++
++def run():
++    from etl.extract.extract_oltp import extract_sales
++    from etl.transform.transform_sales import transform_sales
++    from etl.load.load_dw import load_fact_sellout, load_dim_time
++
++    log.info("=== ETL bắt đầu ===")
++
++    # 1. Seed dim_time (bỏ qua nếu đã có)
++    log.info("Seed dim_time...")
++    load_dim_time(start_year=2020, end_year=2030)
++
++    # 2. Extract
++    log.info("Extract bán hàng từ OLTP...")
++    df_raw = extract_sales()
++    log.info(f"  Extracted {len(df_raw):,} dòng chi tiết đơn hàng")
++
++    if df_raw.empty:
++        log.warning("  Không có dữ liệu bán hàng trong OLTP.")
++        return
++
++    # 3. Transform
++    log.info("Transform...")
++    df = transform_sales(df_raw)
++
++    # 4. Load
++    log.info("Load vào fact_sellout (DWH)...")
++    inserted = load_fact_sellout(df)
++    log.info(f"  Inserted {inserted:,} dòng mới vào fact_sellout")
++
++    log.info("=== ETL hoàn thành ===")
++
++
++if __name__ == "__main__":
++    run()
+diff --git a/etl/transform/transform_sales.py b/etl/transform/transform_sales.py
+index 5a7df9e1..cd664f83 100644
+--- a/etl/transform/transform_sales.py
++++ b/etl/transform/transform_sales.py
+@@ -1,2 +1,87 @@
+-# TODO: transform du lieu ban hang OLTP -> fact_sales (surrogate key theo dim_product/
+-# dim_customer/dim_warehouse/dim_time) - xem docs/03-database/erd-dw.md
++"""
++Transform bán hàng OLTP → fact_sellout (DWH).
++
++Các bước:
++1. Lookup surrogate key từ dim_product / dim_customer / dim_warehouse / dim_time.
++2. Tính time_key từ so_order_date (yyyyMMdd).
++3. Tạo các cột slicer_* và bổ sung etl_batch_date.
++"""
++import pandas as pd
++from datetime import date
++from etl.config.db_config import get_dw_engine
++
++
++def _lookup_dim(df: pd.DataFrame, dw_engine, dim_table: str,
++                src_col: str, src_id_col: str, key_col: str) -> pd.DataFrame:
++    """
++    Tra cứu surrogate key từ bảng dim.
++    src_col: tên cột ID gốc (OLTP) trong DataFrame.
++    src_id_col: tên cột ID nguồn trong bảng dim (vd: product_id, customer_id).
++    key_col: tên surrogate key (vd: product_key).
++    """
++    with dw_engine.connect() as conn:
++        mapping = pd.read_sql(
++            f"SELECT {src_id_col}, {key_col} FROM {dim_table}", conn
++        )
++    return df.merge(mapping, left_on=src_col, right_on=src_id_col, how="left")
++
++
++def transform_sales(df_raw: pd.DataFrame) -> pd.DataFrame:
++    """
++    Nhận DataFrame từ extract_sales(), trả về DataFrame sẵn sàng load vào fact_sellout.
++    """
++    dw = get_dw_engine()
++
++    df = df_raw.copy()
++
++    # time_key = yyyyMMdd (INT)
++    df["time_key"] = pd.to_datetime(df["so_order_date"]).dt.strftime("%Y%m%d").astype(int)
++
++    # Slicer helpers
++    df["slicer_customer"]    = df["customer_code"].fillna("") + " - " + df["customer_name"].fillna("")
++    df["slicer_distributor"] = df["branch_code"].fillna("") + " - " + df["branch_name"].fillna("")
++    df["slicer_salesman"]    = df["salesperson_code"].fillna("") + " - " + df["salesperson_name"].fillna("")
++    df["slicer_supervisor"]  = df["supervisor_code"].fillna("") + " - " + df["supervisor_name"].fillna("")
++    df["slicer_product"]     = df["product_code"].fillna("") + " - " + df["product_name"].fillna("")
++
++    df["etl_batch_date"] = date.today()
++
++    # Surrogate keys not used in wide denormalized design → NULL
++    df["product_key"]   = None
++    df["customer_key"]  = None
++    df["warehouse_key"] = None
++
++    return df
++
++
++# Cột cuối cùng cần insert vào fact_sellout (theo thứ tự bảng)
++FACT_SELLOUT_COLS = [
++    "product_key", "customer_key", "warehouse_key", "time_key",
++    "so_id", "so_detail_id",
++    "so_order_number", "so_order_date",
++    "so_order_year", "so_order_month",
++    "so_order_status", "so_order_status_vn",
++    "sos_order_status_icon_vn", "sos_order_type_vn", "source_type",
++    "product_code", "product_name", "product_uom_code",
++    "category_code", "category_name",
++    "parent_category_code", "parent_category_name",
++    "product_group_code", "product_group_name",
++    "customer_code", "customer_name", "customer_address",
++    "customer_province", "customer_district", "customer_ward",
++    "customer_channel_code", "customer_channel_name",
++    "customer_group_code", "customer_group_name",
++    "branch_code", "branch_name",
++    "region_name", "selling_zone_name", "branch_territory_name",
++    "route_code", "route_name", "selling_category_code",
++    "salesperson_code", "salesperson_name",
++    "supervisor_code", "supervisor_name",
++    "warehouse_code",
++    "quantity", "unit_price", "line_amount",
++    "tax_rate", "tax_amount", "line_amount_after_tax",
++    "discount_amount", "line_amount_before_discount",
++    "invoice_number", "invoice_date", "invoice_line_total",
++    "delivery_number", "delivery_date", "delivery_quantity",
++    "slicer_customer", "slicer_distributor",
++    "slicer_salesman", "slicer_supervisor", "slicer_product",
++    "etl_batch_date",
++]

@@ -1,0 +1,13 @@
+﻿diff --git a/etl/extract/extract_raw.py b/etl/extract/extract_raw.py
+index 04138c74..d0736411 100644
+--- a/etl/extract/extract_raw.py
++++ b/etl/extract/extract_raw.py
+@@ -111,7 +111,7 @@ def extract_sellout(engine):
+             CASE so.order_type
+                 WHEN 'VAN_SALE' THEN 'Van sale'
+                 WHEN 'PRE_SALE' THEN 'Pre-sale'
+-                WHEN 'SAMPLE'   THEN 'Mau thu'
++                WHEN 'SAMPLE'   THEN 'Mẫu thử'
+                 ELSE so.order_type
+             END                                               AS sos_order_type_vn,
+             'SALES ORDER'                                     AS source_type,
