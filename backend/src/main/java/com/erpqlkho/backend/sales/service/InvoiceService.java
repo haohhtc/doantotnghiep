@@ -26,6 +26,7 @@ import com.erpqlkho.backend.user.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -75,17 +76,25 @@ public class InvoiceService {
         return invoiceRepository.findAllOptions();
     }
 
+    @Transactional(readOnly = true)
     public org.springframework.data.domain.Page<Invoice> search(
             Long branchId, String displayStatus, String search, org.springframework.data.domain.Pageable pageable) {
-        return invoiceRepository.search(branchId, displayStatus, search, pageable);
+        var page = invoiceRepository.search(branchId, displayStatus, search, pageable);
+        if (!page.isEmpty()) {
+            var returned = invoiceRepository.findReturnedInvoiceIds(page.getContent().stream().map(Invoice::getId).toList());
+            page.forEach(invoice -> invoice.setReturnRecorded(returned.contains(invoice.getId())));
+        }
+        return page;
     }
 
     public Invoice findById(Long id) {
-        return invoiceRepository.findById(id)
+        Invoice invoice = invoiceRepository.findById(id)
                 .orElseThrow(() -> ApiException.notFound("Khong tim thay hoa don id=" + id));
+        invoice.setReturnRecorded(invoiceRepository.findReturnedInvoiceIds(List.of(id)).contains(id));
+        return invoice;
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Invoice create(InvoiceDto dto) {
         DeliveryOrder deliveryOrder = findDeliveryOrder(dto.getDeliveryOrderId());
         if (!"CLOSED".equals(deliveryOrder.getStatus())) {
@@ -143,8 +152,8 @@ public class InvoiceService {
 
         Invoice saved = invoiceRepository.save(invoice);
 
-        // Xuat hoa don = hang roi Kho Van cho khach: tru ton thuc te o Kho Van (V38), DUNG DUNG so
-        // luong cua hoa don nay (co the chi la 1 PHAN dot giao - V49), khong phai nguyen ca dot.
+        // Chi tru kho xe tai cho dot giao da chuyen hang theo luong cu.
+        // Dot giao xuat truc tiep da tru ton tai kho xuat.
         if (deliveryOrder.getVanWarehouse() != null) {
             for (InvoiceItem item : items) {
                 stockService.decrease(item.getProduct(), deliveryOrder.getVanWarehouse(), item.getBaseQuantity(),
@@ -299,14 +308,11 @@ public class InvoiceService {
         }
     }
 
-    // Huy hoa don - hoan tra lai Kho Van DUNG DUNG so luong cua hoa don nay (khong phai ca dot giao -
-    // V49). Khong con dung gi den trang thai Don giao hang: dot giao van giu nguyen CLOSED, chi don
-    // gian la "con lai chua xuat hoa don" tang tro lai dung bang so vua huy, san sang cho hoa don
-    // MOI khac cua chinh dot giao do. Chan neu khach da tra hang dua tren hoa don nay (co phieu Tra
-    // hang dang hieu luc, chua bi huy) - nguoc logic nghiep vu.
-    @Transactional
+    // Hoan so luong cua hoa don bi huy va mo lai dot giao sau khi huy hoa don cuoi cung.
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Invoice cancel(Long id) {
-        Invoice invoice = findById(id);
+        Invoice invoice = invoiceRepository.findForUpdateById(id)
+                .orElseThrow(() -> ApiException.notFound("Khong tim thay hoa don id=" + id));
         if ("CANCELLED".equals(invoice.getStatus())) {
             throw ApiException.conflict("Hoa don da bi huy roi");
         }
@@ -317,6 +323,10 @@ public class InvoiceService {
         }
 
         DeliveryOrder deliveryOrder = resolveDeliveryOrder(invoice);
+        if (deliveryOrder != null) {
+            deliveryOrder = findDeliveryOrder(deliveryOrder.getId());
+        }
+        // Hoan kho xe tai cho hoa don theo luong cu. Dot giao xuat truc tiep van giu lan xuat kho.
         if (deliveryOrder != null && deliveryOrder.getVanWarehouse() != null) {
             for (InvoiceItem item : invoice.getItems()) {
                 stockService.increase(item.getProduct(), deliveryOrder.getVanWarehouse(),
@@ -336,15 +346,32 @@ public class InvoiceService {
         }
 
         invoice.setStatus("CANCELLED");
-        return invoiceRepository.save(invoice);
+        Invoice cancelled = invoiceRepository.save(invoice);
+        if (deliveryOrder != null
+                && !hasActiveInvoice(deliveryOrder)) {
+            deliveryOrder.setStatus("DRAFT");
+            deliveryOrder.setConfirmedBy(null);
+            deliveryOrderRepository.save(deliveryOrder);
+        }
+        return cancelled;
     }
 
     // Hoa don tao TRUOC V49 khong co deliveryOrder gan san - suy ra bang cach tim lai Don giao hang
     // (gia dinh truoc do chi co 1, dung voi du lieu cu). Hoa don tao SAU V49 luon co san, dung thang.
     private DeliveryOrder resolveDeliveryOrder(Invoice invoice) {
         if (invoice.getDeliveryOrder() != null) return invoice.getDeliveryOrder();
-        List<DeliveryOrder> candidates = deliveryOrderRepository.findBySalesOrderIdAndStatusNot(invoice.getSalesOrder().getId(), "CANCELLED");
-        return candidates.isEmpty() ? null : candidates.get(0);
+        return deliveryOrderRepository.findFirstBySalesOrderIdAndStatusNotOrderByIdAsc(
+                invoice.getSalesOrder().getId(), "CANCELLED").orElse(null);
+    }
+
+    private boolean hasActiveInvoice(DeliveryOrder deliveryOrder) {
+        if (!invoiceRepository.findByDeliveryOrderIdAndStatusNot(deliveryOrder.getId(), "CANCELLED").isEmpty()) {
+            return true;
+        }
+        Long salesOrderId = deliveryOrder.getSalesOrder().getId();
+        return invoiceRepository.existsBySalesOrderIdAndDeliveryOrderIsNullAndStatusNot(salesOrderId, "CANCELLED")
+                && deliveryOrderRepository.findFirstBySalesOrderIdAndStatusNotOrderByIdAsc(salesOrderId, "CANCELLED")
+                        .filter(first -> first.getId().equals(deliveryOrder.getId())).isPresent();
     }
 
     // InvoiceItem tao TRUOC V49 khong co base_quantity - tinh lai tu quantity+uom.
@@ -379,7 +406,7 @@ public class InvoiceService {
     }
 
     private DeliveryOrder findDeliveryOrder(Long id) {
-        return deliveryOrderRepository.findById(id)
+        return deliveryOrderRepository.findForUpdateById(id)
                 .orElseThrow(() -> ApiException.notFound("Khong tim thay don giao hang id=" + id));
     }
 

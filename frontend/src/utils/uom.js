@@ -1,4 +1,5 @@
 import axiosClient from '../api/axiosClient';
+import { getTenantCode } from '../state/tenantStore';
 
 // Cache danh sach quy doi theo nhom - truoc day KHONG het han (chi goi API 1 lan/tab, giu mai
 // mai), neu Admin sua lai nhom quy doi cua san pham (vd bo bot 1 DVT) thi tab dang mo van tiep tuc
@@ -6,19 +7,20 @@ import axiosClient from '../api/axiosClient';
 // qua truong hop CT002 - xem dalam.md). Them TTL 2 phut (giong axiosClient.js) de tu lam moi,
 // khong can nguoi dung tu F5 lai trang.
 const CACHE_TTL_MS = 2 * 60 * 1000; // 2 phut
-const groupCache = new Map(); // groupId -> { options, expiry }
+const groupCache = new Map(); // tenant + groupId -> { options, expiry }
 
 // Tra ve [{ value: uomId, label: ten DVT, factor }] cac DVT co the chon cho 1 san pham (theo nhom quy
 // doi cua san pham). San pham chua co nhom quy doi -> [] (dong khong co DVT, he so 1).
 export async function fetchUomOptions(product) {
   const groupId = product?.uomGroup?.id;
   if (!groupId) return [];
-  const cached = groupCache.get(groupId);
+  const key = JSON.stringify([getTenantCode(), groupId]);
+  const cached = groupCache.get(key);
   if (cached && cached.expiry > Date.now()) return cached.options;
 
   const { data } = await axiosClient.get(`/uom-groups/${groupId}/conversions`);
   const options = data.data.map((c) => ({ value: c.uom.id, label: c.uom.name, factor: Number(c.factor) }));
-  groupCache.set(groupId, { options, expiry: Date.now() + CACHE_TTL_MS });
+  groupCache.set(key, { options, expiry: Date.now() + CACHE_TTL_MS });
   return options;
 }
 

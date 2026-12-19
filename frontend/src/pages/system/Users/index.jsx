@@ -5,32 +5,22 @@ import TableToolbar from '../../../components/TableToolbar';
 import ActiveStatus from '../../../components/ActiveStatus';
 import PermissionsModal from '../../../components/PermissionsModal';
 import axiosClient from '../../../api/axiosClient';
-import { hasPermission } from '../../../utils/auth';
+import { hasAnyRole, hasPermission } from '../../../utils/auth';
 
 const { Title } = Typography;
-
-// Khop voi Role.code that trong DB (xem V1__init_schema.sql + V7__seed_roles_and_test_users.sql).
-const ROLE_OPTIONS = [
-  { value: 'ADMIN', label: 'Quản trị viên' },
-  { value: 'NPP_ADMIN', label: 'Quản trị NPP' },
-  { value: 'WAREHOUSE_MANAGER', label: 'Quản lý kho' },
-  { value: 'SALES_STAFF', label: 'Nhân viên bán hàng' },
-];
 
 const STATUS_FILTER_OPTIONS = [
   { value: 'ACTIVE', label: 'Đang hoạt động' },
   { value: 'LOCKED', label: 'Đã khóa' },
 ];
 
-function roleLabel(roleCode) {
-  return ROLE_OPTIONS.find((r) => r.value === roleCode)?.label || roleCode;
-}
-
 // Trang nay da noi API that (khong con mock) - xem backend/.../user/controller/UserController.java.
 // Luu y: DELETE /api/users/{id} = khoa tai khoan (khong xoa han); khong co API rieng cho
 // "mo khoa" - phai goi PUT voi status=ACTIVE.
 export default function UsersPage() {
   const [users, setUsers] = useState([]);
+  const [roles, setRoles] = useState([]);
+  const canAssignRole = hasPermission('system_user:create') || hasPermission('system_user:edit');
   const [branches, setBranches] = useState([]);
   const [positions, setPositions] = useState([]);
   const [salesmanTypes, setSalesmanTypes] = useState([]);
@@ -45,6 +35,9 @@ export default function UsersPage() {
   const branchOptions = branches.map((b) => ({ value: b.id, label: `${b.code} - ${b.name}` }));
   const positionOptions = positions.map((p) => ({ value: p.id, label: p.name }));
   const salesmanTypeOptions = salesmanTypes.map((t) => ({ value: t.id, label: t.name }));
+
+  const assignedRoles = [...new Map(users.map(({ role }) => [role?.code, role])).values()].filter(Boolean);
+  const roleOptions = (canAssignRole ? roles : assignedRoles).map(({ code, name }) => ({ value: code, label: name }));
 
   function loadData() {
     setLoading(true);
@@ -67,6 +60,13 @@ export default function UsersPage() {
   useEffect(() => {
     loadData();
   }, []);
+
+  useEffect(() => {
+    if (!canAssignRole) return;
+    axiosClient.get('/roles/options')
+      .then(({ data }) => setRoles(data.data))
+      .catch((err) => message.error(err.response?.data?.message || 'Không tải được danh sách vai trò'));
+  }, [canAssignRole]);
 
   const filteredUsers = users.filter((u) => {
     const keyword = searchText.trim().toLowerCase();
@@ -149,7 +149,7 @@ export default function UsersPage() {
     {
       title: 'Vai trò',
       key: 'roleCode',
-      render: (_, u) => <Tag>{roleLabel(u.role?.code)}</Tag>,
+      render: (_, u) => <Tag>{u.role?.name || u.role?.code}</Tag>,
     },
     {
       title: 'Chi nhánh',
@@ -174,9 +174,11 @@ export default function UsersPage() {
               Sửa
             </Button>
           )}
-          <Button icon={<SafetyCertificateOutlined />} onClick={() => setPermissionsUser(record)}>
-            Phân quyền
-          </Button>
+          {hasAnyRole('ADMIN') && (
+            <Button icon={<SafetyCertificateOutlined />} onClick={() => setPermissionsUser(record)}>
+              Phân quyền
+            </Button>
+          )}
           {hasPermission('system_user:delete') && (
             <Popconfirm
               title={record.status === 'ACTIVE' ? 'Khóa tài khoản này?' : 'Mở khóa tài khoản này?'}
@@ -207,7 +209,7 @@ export default function UsersPage() {
           setFilterValues({});
         }}
         filters={[
-          { name: 'roleCode', label: 'Vai trò', options: ROLE_OPTIONS },
+          { name: 'roleCode', label: 'Vai trò', options: roleOptions },
           { name: 'status', label: 'Trạng thái', options: STATUS_FILTER_OPTIONS },
         ]}
         filterValues={filterValues}
@@ -252,7 +254,7 @@ export default function UsersPage() {
             name="roleCode"
             rules={[{ required: true, message: 'Vai trò không được để trống' }]}
           >
-            <Select options={ROLE_OPTIONS} placeholder="Chọn vai trò" />
+            <Select options={roleOptions} placeholder="Chọn vai trò" />
           </Form.Item>
           <Form.Item
             label="Chi nhánh"
@@ -277,12 +279,9 @@ export default function UsersPage() {
         </Form>
       </Modal>
 
-      <PermissionsModal
-        open={!!permissionsUser}
-        user={permissionsUser}
-        onClose={() => setPermissionsUser(null)}
-        onSaved={loadData}
-      />
+      {permissionsUser && (
+        <PermissionsModal user={permissionsUser} onClose={() => setPermissionsUser(null)} onSaved={loadData} />
+      )}
     </div>
   );
 }

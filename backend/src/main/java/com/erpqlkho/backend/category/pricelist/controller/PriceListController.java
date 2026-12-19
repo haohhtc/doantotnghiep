@@ -8,6 +8,7 @@ import com.erpqlkho.backend.category.pricelist.service.PriceListService;
 import com.erpqlkho.backend.common.response.ApiResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -79,7 +80,7 @@ public class PriceListController {
 
     // Tra gia tu dong cho 1 san pham theo Customer/Warehouse dang tao don hang - xem
     // PriceListService.lookupPrice de biet thu tu uu tien. purpose=SALE (Sales Order) hoac
-    // purpose=PURCHASE (Goods Receipt) - bat buoc, chi xet dung loai bang gia tuong ung.
+    // purpose=PURCHASE (Purchase Request) - bat buoc, chi xet dung loai bang gia tuong ung.
     @GetMapping("/lookup")
     public ApiResponse<BigDecimal> lookup(
             @RequestParam Long productId,
@@ -87,7 +88,7 @@ public class PriceListController {
             @RequestParam(required = false) Long warehouseId,
             @RequestParam String purpose,
             @RequestParam(required = false) Long uomId,
-            @RequestParam(required = false) LocalDate date) {
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
         return ApiResponse.ok(priceListService.lookupPrice(productId, customerId, warehouseId, purpose, uomId, date));
     }
 }

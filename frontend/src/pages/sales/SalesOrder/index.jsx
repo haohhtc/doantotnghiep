@@ -382,9 +382,7 @@ export default function SalesOrderPage() {
     axiosClient
       .post(`/sales-orders/${record.id}/confirm`)
       .then(() => {
-        // Xac nhan chi DUYET don (V49: khong tu tao Don giao hang, chua tru kho) - kho tru khi xac
-        // nhan Don giao hang, xem backend SalesOrderService.confirm().
-        message.success('Đã xác nhận đơn hàng. Vào "Đơn giao hàng" bấm + để tạo đơn giao và xuất kho.');
+        message.success('Đã xác nhận đơn hàng và tạo đơn ở trạng thái "Chờ giao" trong màn hình Đơn giao hàng.');
         loadOrders();
       })
       .catch((err) => message.error(err.response?.data?.message || 'Xác nhận thất bại'));
@@ -400,9 +398,7 @@ export default function SalesOrderPage() {
       .catch((err) => message.error(err.response?.data?.message || 'Hủy thất bại'));
   }
 
-  // Mass Process Delivery: duyet hang loat cac don PENDING da chon (chi doi trang thai, khong
-  // dung kho nua - xem V33) - goi lap lai API confirm cho tung don, bao loi rieng don nao that
-  // bai ma khong chan cac don con lai.
+
   function handleMassConfirm() {
     setMassConfirming(true);
     const ids = [...selectedOrderIds];
@@ -418,7 +414,7 @@ export default function SalesOrderPage() {
             failed.push(`${order?.docNumber || ids[idx]}: ${r.reason?.response?.data?.message || 'Lỗi không xác định'}`);
           }
         });
-        if (successCount > 0) message.success(`Đã xác nhận thành công ${successCount}/${ids.length} đơn hàng`);
+        if (successCount > 0) message.success(`Đã xác nhận ${successCount}/${ids.length} đơn hàng và tạo đơn giao tương ứng.`);
         if (failed.length > 0) {
           Modal.error({ title: 'Một số đơn hàng xác nhận thất bại', content: <div>{failed.map((f) => <div key={f}>{f}</div>)}</div> });
         }
@@ -581,7 +577,7 @@ export default function SalesOrderPage() {
                 {hasPermission('sales_order:confirm') && (
                   <Popconfirm
                     title="Xác nhận đơn hàng này?"
-                    description='Đơn sẽ được duyệt (không thể sửa/hủy) - vào trang "Đơn giao hàng" bấm "+" để tạo đợt giao (có thể tạo nhiều đợt, mỗi đợt giao 1 phần).'
+                    description='Hệ thống sẽ duyệt đơn và tự tạo đơn giao ở trạng thái "Chờ giao". Hàng sẽ xuất kho khi xác nhận đơn giao.'
                     onConfirm={() => handleConfirmOrder(record)}
                   >
                     <Button icon={<TruckOutlined />} type="primary" ghost title="Xác nhận đơn hàng" />
@@ -672,7 +668,7 @@ export default function SalesOrderPage() {
           selectedOrderIds.length > 0 && (
             <Popconfirm
               title={`Xác nhận hàng loạt ${selectedOrderIds.length} đơn hàng đã chọn?`}
-              description="Chỉ duyệt đơn, chưa xuất kho - đơn nào lỗi sẽ báo riêng, không chặn các đơn còn lại."
+              description='Mỗi đơn xác nhận thành công sẽ có một đơn giao ở trạng thái "Chờ giao".'
               onConfirm={handleMassConfirm}
             >
               <Button type="primary" icon={<ThunderboltOutlined />} loading={massConfirming}>

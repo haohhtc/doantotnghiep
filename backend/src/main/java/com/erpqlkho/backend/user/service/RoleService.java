@@ -1,5 +1,6 @@
 package com.erpqlkho.backend.user.service;
 
+import com.erpqlkho.backend.auth.security.PermissionGrants;
 import com.erpqlkho.backend.common.exception.ApiException;
 import com.erpqlkho.backend.user.dto.RoleDto;
 import com.erpqlkho.backend.user.entity.Role;
@@ -53,6 +54,16 @@ public class RoleService {
         role.setName(dto.getName());
         role.setDescription(dto.getDescription());
 
+        return roleRepository.save(role);
+    }
+
+    @Transactional
+    public Role updatePermissions(Long id, List<String> codes) {
+        Role role = findById(id);
+        if ("ADMIN".equals(role.getCode())) {
+            throw ApiException.conflict("Quyen cua quan tri vien duoc cap tu dong");
+        }
+        role.setPermissions(String.join(",", PermissionGrants.validate(codes)));
         return roleRepository.save(role);
     }
 

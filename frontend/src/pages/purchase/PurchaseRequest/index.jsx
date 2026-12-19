@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Typography, Input, InputNumber, Button, Table, Tag, Space, Modal, Form, Select, Row, Col, Popconfirm, message,
@@ -8,9 +8,22 @@ import TableToolbar from '../../../components/TableToolbar';
 import axiosClient from '../../../api/axiosClient';
 import { hasPermission, getCurrentUser } from '../../../utils/auth';
 import { useBranch } from '../../../contexts/BranchContext';
+import useWarehouseDocumentUom from '../../../hooks/useWarehouseDocumentUom';
 
 const { Title, Text } = Typography;
 const { TextArea } = Input;
+
+function baseUomOf(product) {
+  return product?.uomGroup?.baseUom || product?.inventoryUom || product?.purchaseUom;
+}
+
+async function fetchPurchasePrice(productId, warehouseId, date, uomId) {
+  const { data } = await axiosClient.get('/price-lists/lookup', {
+    params: { productId, warehouseId, purpose: 'PURCHASE', date, uomId },
+    skipCache: true,
+  });
+  return data.data;
+}
 
 function statusTag(status) {
   if (status === 'PENDING_APPROVAL') return <Tag color="blue">Chờ duyệt</Tag>;
@@ -45,6 +58,10 @@ export default function PurchaseRequestPage() {
   const [viewingRequest, setViewingRequest] = useState(null);
   const [form] = Form.useForm();
   const [detailForm] = Form.useForm();
+  const uom = useWarehouseDocumentUom(detailForm, 'receipt');
+  const [priceLoading, setPriceLoading] = useState(false);
+  const [priceError, setPriceError] = useState('');
+  const priceRequest = useRef(0);
 
   const currentUser = getCurrentUser();
   const currentBranchName = selectedBranch?.name || '';
@@ -103,7 +120,7 @@ export default function PurchaseRequestPage() {
       .filter((r) => r.warehouse?.branch?.id === branchId && r.supplier?.id)
       .forEach((r) => { supplierCount[r.supplier.id] = (supplierCount[r.supplier.id] || 0) + 1; });
     const topSupplier = Object.entries(supplierCount).sort((a, b) => b[1] - a[1])[0]?.[0];
-    const today = new Date().toISOString().slice(0, 10);
+    const today = new Date().toLocaleDateString('sv-SE');
 
     openCreateModal();
     form.setFieldsValue({
@@ -112,24 +129,26 @@ export default function PurchaseRequestPage() {
       reason: 'Bổ sung hàng sắp hết theo AI Dự báo hết hàng',
       remarks: 'Đề xuất tự động từ AI Dự báo hết hàng (trang chủ) - số lượng giúp tồn kho đủ bán ~21 ngày',
     });
-    Promise.all(aiReorder.items.map((it) => axiosClient
-      .get('/price-lists/lookup', { params: { productId: it.productId, warehouseId: warehouse?.id, purpose: 'PURCHASE', date: today } })
-      .then(({ data }) => data.data)
+    const suggestedUoms = aiReorder.items.map((item) => baseUomOf(products.find((product) => product.id === item.productId)));
+    Promise.all(aiReorder.items.map((item, index) => fetchPurchasePrice(item.productId, warehouse?.id, today, suggestedUoms[index]?.id)
       .catch(() => undefined)))
       .then((prices) => {
         // Chua cau hinh Bang gia mua -> lay gia mua GAN NHAT cua san pham trong cac YC mua hang truoc.
-        const lastPrice = (productId) => {
+        const lastPrice = (productId, uomId) => {
           const hit = [...requests]
             .sort((a, b) => String(b.docDate).localeCompare(String(a.docDate)))
             .flatMap((r) => r.items || [])
-            .find((d) => d.product?.id === productId && d.unitPrice != null);
+            .find((d) => d.product?.id === productId && d.unitPrice != null
+              && (d.uom || baseUomOf(d.product))?.id === uomId);
           return hit ? Number(hit.unitPrice) : undefined;
         };
         setDetailRows(aiReorder.items.map((it, i) => ({
           id: Date.now() + i,
           productId: it.productId,
           quantity: it.quantity,
-          unitPrice: prices[i] ?? lastPrice(it.productId),
+          uomId: suggestedUoms[i]?.id,
+          uomName: suggestedUoms[i]?.name,
+          unitPrice: prices[i] ?? lastPrice(it.productId, suggestedUoms[i]?.id),
           discountPercent: 0,
           note: 'AI gợi ý',
         })));
@@ -149,7 +168,7 @@ export default function PurchaseRequestPage() {
   function openCreateModal() {
     setEditingRequest(null);
     form.resetFields();
-    const today = new Date().toISOString().slice(0, 10);
+    const today = new Date().toLocaleDateString('sv-SE');
     form.setFieldsValue({ docDate: today, requestDate: today });
     setDetailRows([]);
     setModalOpen(true);
@@ -171,6 +190,8 @@ export default function PurchaseRequestPage() {
       record.items.map((d) => ({
         id: d.id,
         productId: d.product.id,
+        uomId: d.uom?.id,
+        uomName: (d.uom || baseUomOf(d.product))?.name,
         quantity: d.quantity,
         unitPrice: d.unitPrice,
         discountPercent: d.discountPercent,
@@ -204,38 +225,70 @@ export default function PurchaseRequestPage() {
     axiosClient
       .post(`/purchase-requests/${record.id}/convert-to-goods-receipt`)
       .then(({ data }) => {
-        message.success(`Đã tạo phiếu nhập hàng ${data.data.docNumber} (ở dạng Nháp) - vào trang "Nhập hàng" để tiếp tục`);
+        message.success(`Đã tạo phiếu nhập hàng ${data.data.docNumber} (ở dạng Nháp) - vào trang "Phiếu nhập kho" để tiếp tục`);
         loadData();
       })
       .catch((err) => message.error(err.response?.data?.message || 'Tạo phiếu nhập hàng thất bại'));
   }
 
-  function handleAddDetailRow() {
+  async function handleAddDetailRow() {
+    try {
+      await form.validateFields(['warehouseId', 'docDate']);
+    } catch {
+      return;
+    }
     detailForm.resetFields();
     detailForm.setFieldsValue({ discountPercent: 0 });
+    uom.reset();
+    setPriceError('');
+    setPriceLoading(false);
     setDetailModalOpen(true);
   }
 
-  // Tra gia mua goc tu dong theo Bang gia loai PURCHASE - giong het trang Nhap hang.
-  function handleProductSelect(productId) {
-    detailForm.setFieldsValue({ unitPrice: undefined });
-    const warehouseId = form.getFieldValue('warehouseId');
-    const date = form.getFieldValue('docDate');
-    axiosClient
-      .get('/price-lists/lookup', { params: { productId, warehouseId, purpose: 'PURCHASE', date } })
-      .then(({ data }) => {
-        if (data.data != null) detailForm.setFieldsValue({ unitPrice: data.data });
-      })
-      .catch((err) => {
-        message.error(err.response?.data?.message || 'Không tra được giá mua cho sản phẩm này - vui lòng nhập tay hoặc cấu hình bảng giá');
-      });
+  function closeDetailModal() {
+    priceRequest.current++;
+    uom.reset();
+    setDetailModalOpen(false);
+  }
+
+  async function loadLinePrice(productId, uomId, request) {
+    setPriceLoading(true);
+    setPriceError('');
+    detailForm.setFieldValue('unitPrice', undefined);
+    try {
+      const price = await fetchPurchasePrice(productId, form.getFieldValue('warehouseId'), form.getFieldValue('docDate'), uomId);
+      if (request === priceRequest.current) detailForm.setFieldValue('unitPrice', price);
+    } catch (err) {
+      if (request === priceRequest.current) {
+        setPriceError(err.response?.data?.message || 'Không tra được giá mua cho sản phẩm');
+      }
+    } finally {
+      if (request === priceRequest.current) setPriceLoading(false);
+    }
+  }
+
+  async function handleProductSelect(productId) {
+    const request = ++priceRequest.current;
+    setPriceLoading(false);
+    setPriceError('');
+    detailForm.setFieldValue('unitPrice', undefined);
+    const selection = await uom.selectProduct(products.find((product) => product.id === productId));
+    if (selection && request === priceRequest.current) {
+      await loadLinePrice(productId, selection.uomId, request);
+    }
+  }
+
+  function handleUomSelect(uomId) {
+    loadLinePrice(detailForm.getFieldValue('productId'), uomId, ++priceRequest.current);
   }
 
   function handleSubmitDetailRow() {
+    if (uom.loading || uom.error || priceLoading) return;
     detailForm.validateFields().then((values) => {
-      setDetailRows((prev) => [...prev, { id: Date.now(), ...values }]);
-      setDetailModalOpen(false);
-    });
+      const uomName = uom.options.find((option) => option.value === values.uomId)?.label;
+      setDetailRows((prev) => [...prev, { id: Date.now(), ...values, uomName }]);
+      closeDetailModal();
+    }).catch(() => {});
   }
 
   function handleRemoveDetailRow(id) {
@@ -248,10 +301,15 @@ export default function PurchaseRequestPage() {
         message.error('Yêu cầu mua hàng phải có ít nhất 1 dòng sản phẩm');
         return;
       }
+      if (detailRows.some((detail) => detail.unitPrice == null)) {
+        message.error('Một số sản phẩm chưa có giá mua. Hãy kiểm tra lại các dòng hàng trước khi lưu.');
+        return;
+      }
       const payload = {
         ...values,
         items: detailRows.map((d) => ({
           productId: d.productId,
+          uomId: d.uomId,
           quantity: d.quantity,
           unitPrice: d.unitPrice,
           discountPercent: d.discountPercent,
@@ -283,7 +341,6 @@ export default function PurchaseRequestPage() {
     return { discountAmount, lineSubtotal, taxRate, taxAmount, lineTotal };
   }
 
-  const totalQty = detailRows.reduce((sum, d) => sum + Number(d.quantity || 0), 0);
   const subtotalAmount = detailRows.reduce((sum, d) => sum + lineValuesOf(d).lineSubtotal, 0);
   const totalTax = detailRows.reduce((sum, d) => sum + lineValuesOf(d).taxAmount, 0);
   const totalAmount = subtotalAmount + totalTax;
@@ -332,8 +389,9 @@ export default function PurchaseRequestPage() {
 
   const detailColumns = [
     { title: 'Sản phẩm', key: 'product', render: (_, d) => optionLabel(productOptions, d.productId) },
+    { title: 'ĐVT', key: 'uom', render: (_, detail) => detail.uomName || '—' },
     { title: 'Số lượng', dataIndex: 'quantity', key: 'quantity', align: 'right' },
-    { title: 'Đơn giá', dataIndex: 'unitPrice', key: 'unitPrice', align: 'right', render: (v) => Number(v).toLocaleString('vi-VN') + ' đ' },
+    { title: 'Đơn giá', dataIndex: 'unitPrice', key: 'unitPrice', align: 'right', render: (v) => v == null ? '—' : Number(v).toLocaleString('vi-VN') + ' đ' },
     { title: '% CK', dataIndex: 'discountPercent', key: 'discountPercent', align: 'right', render: (v) => `${v || 0}%` },
     { title: 'Tiền CK', key: 'discountAmount', align: 'right', render: (_, d) => lineValuesOf(d).discountAmount.toLocaleString('vi-VN') + ' đ' },
     { title: 'Thuế VAT', key: 'taxRate', align: 'right', render: (_, d) => `${lineValuesOf(d).taxRate}%` },
@@ -457,8 +515,7 @@ export default function PurchaseRequestPage() {
               <div style={{ textAlign: 'right' }}>
                 <Text>Tổng tiền trước thuế: <Text strong>{subtotalAmount.toLocaleString('vi-VN')} đ</Text></Text><br />
                 <Text>VAT: <Text strong>{totalTax.toLocaleString('vi-VN')} đ</Text></Text><br />
-                <Text>Tổng tiền: <Text strong>{totalAmount.toLocaleString('vi-VN')} đ</Text></Text><br />
-                <Text>Tổng số lượng: <Text strong>{totalQty.toLocaleString('vi-VN')}</Text></Text>
+                <Text>Tổng tiền: <Text strong>{totalAmount.toLocaleString('vi-VN')} đ</Text></Text>
               </div>
             </Col>
           </Row>
@@ -497,6 +554,7 @@ export default function PurchaseRequestPage() {
               dataSource={viewingRequest.items}
               columns={[
                 { title: 'Sản phẩm', key: 'product', render: (_, d) => `${d.product?.code} - ${d.product?.name}` },
+                { title: 'ĐVT', key: 'uom', render: (_, detail) => (detail.uom || baseUomOf(detail.product))?.name || '—' },
                 { title: 'Số lượng', dataIndex: 'quantity', key: 'quantity', align: 'right' },
                 { title: 'Đơn giá', dataIndex: 'unitPrice', key: 'unitPrice', align: 'right', render: (v) => Number(v).toLocaleString('vi-VN') + ' đ' },
                 { title: '% CK', dataIndex: 'discountPercent', key: 'discountPercent', align: 'right', render: (v) => `${v || 0}%` },
@@ -518,7 +576,8 @@ export default function PurchaseRequestPage() {
         title="Thêm sản phẩm"
         open={detailModalOpen}
         onOk={handleSubmitDetailRow}
-        onCancel={() => setDetailModalOpen(false)}
+        onCancel={closeDetailModal}
+        okButtonProps={{ loading: uom.loading || priceLoading, disabled: !!uom.error }}
         okText="Thêm"
         cancelText="Hủy"
         destroyOnHidden
@@ -528,14 +587,19 @@ export default function PurchaseRequestPage() {
             <Select options={productOptions} placeholder="Chọn sản phẩm" showSearch optionFilterProp="label" onChange={handleProductSelect} />
           </Form.Item>
           <Row gutter={16}>
-            <Col span={12}>
+            <Col span={8}>
+              <Form.Item label="ĐVT" name="uomId" rules={[{ required: uom.options.length > 0, message: 'Chọn đơn vị tính' }]}>
+                <Select options={uom.options} placeholder="Chọn ĐVT" loading={uom.loading} disabled={!uom.options.length} onChange={handleUomSelect} />
+              </Form.Item>
+            </Col>
+            <Col span={8}>
               <Form.Item label="Số lượng" name="quantity" rules={[{ required: true, message: 'Số lượng không được để trống' }]}>
                 <InputNumber min={0} style={{ width: '100%' }} />
               </Form.Item>
             </Col>
-            <Col span={12}>
+            <Col span={8}>
               <Form.Item label="Đơn giá mua gốc" name="unitPrice" rules={[{ required: true, message: 'Đơn giá không được để trống' }]}>
-                <InputNumber min={0} step={1000} style={{ width: '100%' }} formatter={(v) => `${v}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')} />
+                <InputNumber disabled={priceLoading || uom.loading} min={0} step={1000} style={{ width: '100%' }} formatter={(v) => `${v}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')} />
               </Form.Item>
             </Col>
             <Col span={12}>
@@ -549,6 +613,7 @@ export default function PurchaseRequestPage() {
               </Form.Item>
             </Col>
           </Row>
+          {(uom.error || priceError) && <Text type="danger" role="alert">{uom.error || priceError}</Text>}
         </Form>
       </Modal>
     </div>

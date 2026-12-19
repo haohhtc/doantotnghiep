@@ -83,7 +83,7 @@ public class InvoiceController {
 
     @PostMapping("/{id}/cancel")
     public ApiResponse<Invoice> cancel(@PathVariable Long id) {
-        return ApiResponse.ok("Da huy hoa don - mo lai Don giao hang", invoiceService.cancel(id));
+        return ApiResponse.ok("Da huy hoa don", invoiceService.cancel(id));
     }
 
     // App Van-Sale (di dong): xuat hoa don THANG cho Van Sale, khong qua Don giao hang.

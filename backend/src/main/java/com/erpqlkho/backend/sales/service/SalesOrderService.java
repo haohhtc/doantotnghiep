@@ -34,8 +34,6 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 
-// SALE-01..05: tao/quan ly don hang ban, xac nhan (SALE-05) chi duyet don - KHONG tru kho (xem
-// V33: kho chi tru khi Xac nhan Don giao hang tao tu don nay, o DeliveryOrderService).
 @Service
 @RequiredArgsConstructor
 public class SalesOrderService {
@@ -53,6 +51,7 @@ public class SalesOrderService {
     private final CustomerService customerService;
     private final InventoryEventPublisher inventoryEventPublisher;
     private final InvoiceService invoiceService;
+    private final DeliveryOrderService deliveryOrderService;
 
     public org.springframework.data.domain.Page<SalesOrder> search(
             Long branchId, Long salesmanId, String status, String orderType, String search,
@@ -62,6 +61,10 @@ public class SalesOrderService {
 
     public List<SalesOrder> findAll() {
         return salesOrderRepository.findAll();
+    }
+
+    public List<SalesOrderRepository.CommittedStock> findCommittedStock(Long branchId) {
+        return salesOrderRepository.findCommittedStock(branchId, null, null, null);
     }
 
     public List<SalesOrderRepository.PendingCommittedLine> findPendingCommittedLines() {
@@ -138,14 +141,11 @@ public class SalesOrderService {
         salesOrderRepository.delete(order);
     }
 
-    // SALE-05: xac nhan don hang - chi duyet don (khong tru kho, xem V33). V49: KHONG con tu dong
-    // tao Don giao hang nua - 1 don hang gio co the tao NHIEU Don giao hang (giao nhieu dot), nen
-    // viec tao DO phai la hanh dong rieng, chu dong, nguoi dung tu bam "+Tao don giao hang" bao
-    // nhieu lan tuy y (moi lan chon giao bao nhieu, con lai bao nhieu se tinh tu dong). Kho chi
-    // thuc su tru khi Xac nhan tung Don giao hang (DeliveryOrderService.confirm()).
+    // Duyet don va tao dot giao dau tien trong cung giao dich. Xuat kho khi xac nhan dot giao.
     @Transactional
     public SalesOrder confirm(Long id) {
-        SalesOrder order = findById(id);
+        SalesOrder order = salesOrderRepository.findForUpdateById(id)
+                .orElseThrow(() -> ApiException.notFound("Khong tim thay don hang id=" + id));
         requirePending(order);
         requireWebForPreOrder(order, "xac nhan");
         availabilityService.assertAvailable(order.getWarehouse(), order.getDetails(), order.getId(), order.getSalesman());
@@ -153,6 +153,7 @@ public class SalesOrderService {
         order.setStatus("CONFIRMED");
         order.setConfirmedBy(currentUser());
         SalesOrder saved = salesOrderRepository.save(order);
+        deliveryOrderService.createInitialDraft(saved);
         publishOrderEvent("ORDER_CONFIRMED", saved);
         return saved;
     }

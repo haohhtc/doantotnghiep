@@ -14,6 +14,7 @@ import com.erpqlkho.backend.common.exception.ApiException;
 import com.erpqlkho.backend.inventory.dto.VanSaleAdvanceDto;
 import com.erpqlkho.backend.inventory.entity.VanSaleAdvance;
 import com.erpqlkho.backend.inventory.entity.VanSaleAdvanceItem;
+import com.erpqlkho.backend.inventory.repository.StockTransactionRepository;
 import com.erpqlkho.backend.inventory.repository.VanSaleAdvanceRepository;
 import com.erpqlkho.backend.system.service.NumberingConfigService;
 import com.erpqlkho.backend.user.entity.User;
@@ -25,6 +26,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 // "Ung hang" (App Van-Sale) - NVBH nhan hang tu Kho Main nap len "xe" truoc khi di tuyen. Duyet se
 // chuyen Main->Van CHI NHANH that (StockService, giong Dieu chuyen kho) VA cong "Kho NV"
@@ -40,6 +44,7 @@ public class VanSaleAdvanceService {
     private final WarehouseRepository warehouseRepository;
     private final UserRepository userRepository;
     private final StockService stockService;
+    private final StockTransactionRepository stockTransactionRepository;
     private final EmployeeStockService employeeStockService;
     private final NumberingConfigService numberingConfigService;
     private final UomConversionService uomConversionService;
@@ -52,6 +57,21 @@ public class VanSaleAdvanceService {
     public List<VanSaleAdvance> findAll() {
         List<VanSaleAdvance> all = vanSaleAdvanceRepository.findAll();
         all.forEach(this::enrichResolvedBranch);
+        Map<Long, VanSaleAdvance> closedById = all.stream()
+                .filter(document -> "CLOSED".equals(document.getStatus()))
+                .collect(Collectors.toMap(VanSaleAdvance::getId, Function.identity()));
+        if (!closedById.isEmpty()) {
+            stockTransactionRepository.findDocumentWarehouses("VAN_SALE_ADVANCE").forEach(movement -> {
+                VanSaleAdvance document = closedById.get(movement.getDocumentId());
+                if (document != null) {
+                    if ("OUT".equals(movement.getDirection()) && document.getFromWarehouseName() == null) {
+                        document.setFromWarehouseName(movement.getWarehouseName());
+                    } else if ("IN".equals(movement.getDirection()) && document.getToWarehouseName() == null) {
+                        document.setToWarehouseName(movement.getWarehouseName());
+                    }
+                }
+            });
+        }
         return all;
     }
 

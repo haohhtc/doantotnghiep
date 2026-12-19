@@ -12,6 +12,7 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.OneToMany;
 import jakarta.persistence.OrderBy;
 import jakarta.persistence.Table;
+import jakarta.persistence.Transient;
 import lombok.Getter;
 import lombok.Setter;
 
@@ -32,6 +33,12 @@ public class VanSaleAdvance extends BaseEntity {
 
     @Column(name = "doc_number", nullable = false, unique = true, length = 50)
     private String docNumber;
+
+    @Transient
+    private String fromWarehouseName;
+
+    @Transient
+    private String toWarehouseName;
 
     @Column(name = "doc_date", nullable = false)
     private LocalDate docDate;

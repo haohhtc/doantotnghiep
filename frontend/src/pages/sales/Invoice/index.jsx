@@ -29,7 +29,7 @@ function orderTypeTag(type) {
 // (param displayStatus) o Backend.
 const STATUS_FILTER_OPTIONS = [
   { value: 'ACTIVE', label: 'Đã duyệt' },
-  { value: 'RETURNED', label: 'Trả hàng' },
+  { value: 'RETURNED', label: 'Đã trả' },
   { value: 'CANCELLED', label: 'Đã hủy' },
 ];
 
@@ -40,7 +40,6 @@ export default function InvoicePage() {
   const { selectedBranchId } = useBranch();
   const [invoices, setInvoices] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
-  const [salesReturns, setSalesReturns] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchText, setSearchText] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -51,14 +50,10 @@ export default function InvoicePage() {
   const [returnReason, setReturnReason] = useState('');
   const [returnSubmitting, setReturnSubmitting] = useState(false);
 
-  // Du lieu tham chieu nho (kho + 24 phieu tra hang) - tai 1 lan luc vao trang.
   function loadReference() {
-    Promise.all([axiosClient.get('/warehouses'), axiosClient.get('/sales-returns')])
-      .then(([warehousesRes, returnsRes]) => {
-        setWarehouses(warehousesRes.data.data);
-        setSalesReturns(returnsRes.data.data);
-      })
-      .catch((err) => message.error(err.response?.data?.message || 'Không tải được dữ liệu tham chiếu'));
+    axiosClient.get('/warehouses')
+      .then(({ data }) => setWarehouses(data.data))
+      .catch((err) => message.error(err.response?.data?.message || 'Không tải được danh sách kho'));
   }
 
   // Luoi chinh - phan trang + loc server-side (gan 5000 hoa don, khong the load het 1 lan).
@@ -84,28 +79,19 @@ export default function InvoicePage() {
       .finally(() => setLoading(false));
   }
 
-  // Trang thai hien thi: Da huy (that, status=CANCELLED) > Tra hang (co phieu Tra hang DANG hieu
-  // luc - CLOSED, chua bi huy - gan voi DUNG hoa don nay qua r.invoice.id, V50) > Da duyet (mac dinh).
-  // Phieu tra rat cu (truoc V50) khong co invoice.id rieng - fallback so theo salesOrder.id nhu
-  // cu, chi dung khi phieu khong co invoice (r.invoice == null).
   function invoiceStatusTag(invoice) {
     if (invoice.status === 'CANCELLED') return <Tag color="red">Đã hủy</Tag>;
-    const hasActiveReturn = salesReturns.some(
-      (r) =>
-        r.status === 'CLOSED' &&
-        (r.invoice ? r.invoice.id === invoice.id : r.salesOrder?.id === invoice.salesOrder?.id)
-    );
-    if (hasActiveReturn) return <Tag color="purple">Trả hàng</Tag>;
+    if (invoice.returnRecorded) return <Tag color="purple">Đã trả</Tag>;
     return <Tag color="green">Đã duyệt</Tag>;
   }
 
-  // Huy hoa don - hoan tra Kho xe tai, mo lai Don giao hang ve "Cho giao". Backend tu chan neu
-  // khach da tra hang dua tren hoa don nay (phai Huy phieu Tra hang truoc).
   function handleCancelInvoice(record) {
     axiosClient
       .post(`/invoices/${record.id}/cancel`)
-      .then(() => {
-        message.success('Đã hủy hóa đơn - đã mở lại Đơn giao hàng về "Chờ giao"');
+      .then(({ data }) => {
+        message.success(data.data.deliveryOrder?.status === 'DRAFT'
+          ? 'Đã hủy hóa đơn. Đơn giao đã trở về "Chờ giao (Đã xuất kho)".'
+          : 'Đã hủy hóa đơn.');
         loadInvoices();
       })
       .catch((err) => message.error(err.response?.data?.message || 'Hủy thất bại'));
@@ -162,6 +148,7 @@ export default function InvoicePage() {
       docDate: new Date().toISOString().slice(0, 10),
       salesmanId: returningInvoice.salesOrder.salesman.id,
       warehouseId: mainWarehouse.id,
+      invoiceId: returningInvoice.id,
       reason: returnReason,
       remarks: `Trả hàng từ hóa đơn ${returningInvoice.invoiceNumber}`,
       items: returningInvoice.items.map((i) => ({
@@ -175,8 +162,9 @@ export default function InvoicePage() {
     axiosClient
       .post('/sales-returns', payload)
       .then(({ data }) => {
-        message.success(`Đã tạo phiếu trả hàng ${data.data.docNumber} (ở dạng Nháp) - vào trang "Trả hàng" để Duyệt, cộng lại vào Kho chính`);
+        message.success(`Đã tạo phiếu trả hàng ${data.data.docNumber} ở trạng thái Chờ duyệt.`);
         setReturningInvoice(null);
+        loadInvoices();
       })
       .catch((err) => message.error(err.response?.data?.message || 'Tạo phiếu trả hàng thất bại'))
       .finally(() => setReturnSubmitting(false));
@@ -211,7 +199,9 @@ export default function InvoicePage() {
           {hasPermission('invoice:cancel') && (
             <Popconfirm
               title="Hủy hóa đơn này?"
-              description='Sẽ hoàn trả lại Kho xe tải và mở lại Đơn giao hàng về "Chờ giao".'
+              description={record.deliveryOrder?.sourceStockIssued
+                ? 'Đơn giao trở về “Chờ giao (Đã xuất kho)” sau khi hủy hóa đơn cuối cùng.'
+                : 'Đơn giao trở về “Chờ giao” sau khi hủy hóa đơn cuối cùng của đợt giao.'}
               disabled={record.status === 'CANCELLED'}
               onConfirm={() => handleCancelInvoice(record)}
             >
@@ -332,7 +322,7 @@ export default function InvoicePage() {
         {returningInvoice && (
           <>
             <Text>
-              Tạo phiếu trả hàng (ở dạng Nháp) cho toàn bộ {returningInvoice.items.length} dòng sản phẩm trong hóa đơn này - cộng lại vào{' '}
+              Tạo phiếu trả hàng Chờ duyệt cho toàn bộ {returningInvoice.items.length} dòng sản phẩm trong hóa đơn này - cộng lại vào{' '}
               <Text strong>Kho chính</Text> khi được Duyệt ở trang "Trả hàng".
             </Text>
             <div style={{ marginTop: 12 }}>

@@ -49,6 +49,7 @@ public class PurchaseRequestDto {
 
         @NotNull(message = "So luong khong duoc de trong")
         private BigDecimal quantity;
+        private Long uomId;
 
         @NotNull(message = "Don gia khong duoc de trong")
         private BigDecimal unitPrice;

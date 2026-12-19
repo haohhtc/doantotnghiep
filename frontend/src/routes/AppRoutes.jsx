@@ -33,7 +33,6 @@ import InvoicePage from '../pages/sales/Invoice';
 import DeliveryOrderPage from '../pages/sales/DeliveryOrder';
 import InventoriesPage from '../pages/inventory/Inventories';
 import GoodsIssuePage from '../pages/inventory/GoodsIssue';
-import StockReceiptPage from '../pages/inventory/StockReceipt';
 import TransferPage from '../pages/inventory/Transfer';
 import TransferConfirmationPage from '../pages/inventory/TransferConfirmation';
 import StockCountingPage from '../pages/inventory/StockCounting';
@@ -94,7 +93,6 @@ export default function AppRoutes() {
             <Route path="/sales/printed-note" element={<PrintedNotePage />} />
             <Route path="/inventory/inventories" element={<InventoriesPage />} />
             <Route path="/inventory/goods-issue" element={<GoodsIssuePage />} />
-            <Route path="/inventory/stock-receipt" element={<StockReceiptPage />} />
             <Route path="/inventory/transfer" element={<TransferPage />} />
             <Route path="/inventory/transfer-confirmation" element={<TransferConfirmationPage />} />
             <Route path="/inventory/stock-counting" element={<StockCountingPage />} />

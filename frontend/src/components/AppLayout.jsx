@@ -221,7 +221,6 @@ const ROUTE_PERMISSION_MAP = {
   '/inventory/inventories': ['stock:view'],
   '/goods-receipts': ['goods_receipt:view'],
   '/inventory/goods-issue': ['goods_issue:view'],
-  '/inventory/stock-receipt': ['stock_receipt:view'],
   '/inventory/transfer': ['inventory_transfer:view'],
   '/inventory/transfer-confirmation': ['inventory_transfer:view', 'van_sale_advance:view', 'van_sale_return:view'],
   '/inventory/stock-counting': ['stock_take:view'],
@@ -333,7 +332,6 @@ function buildMenuItems(role) {
     {
       key: 'sales-order', icon: <ShoppingCartOutlined />, label: 'Bán hàng (Sales Order)',
       children: [
-        { key: '/sales/sales-request', label: <Link to="/sales/sales-request">Yêu cầu bán hàng</Link> },
         { key: '/sales-orders', label: <Link to="/sales-orders">Đơn hàng bán</Link> },
         { key: '/sales/delivery-orders', label: <Link to="/sales/delivery-orders">Đơn giao hàng</Link> },
         { key: '/sales/invoices', label: <Link to="/sales/invoices">Hóa đơn</Link> },
@@ -345,9 +343,8 @@ function buildMenuItems(role) {
       key: 'ton-kho', icon: <DatabaseOutlined />, label: 'Tồn kho',
       children: [
         { key: '/inventory/inventories', label: <Link to="/inventory/inventories">Tồn kho</Link> },
-        { key: '/goods-receipts', label: <Link to="/goods-receipts">Nhập hàng</Link> },
+        { key: '/goods-receipts', label: <Link to="/goods-receipts">Phiếu nhập kho</Link> },
         { key: '/inventory/goods-issue', label: <Link to="/inventory/goods-issue">Phiếu xuất kho</Link> },
-        { key: '/inventory/stock-receipt', label: <Link to="/inventory/stock-receipt">Phiếu nhập kho</Link> },
         { key: '/inventory/transfer', label: <Link to="/inventory/transfer">Chuyển hàng tồn kho</Link> },
         { key: '/inventory/transfer-confirmation', label: <Link to="/inventory/transfer-confirmation">Xác nhận di chuyển hàng tồn kho</Link> },
         { key: '/inventory/stock-counting', label: <Link to="/inventory/stock-counting">Kiểm kê kho</Link> },
@@ -382,8 +379,6 @@ function buildMenuItems(role) {
       children: [
         { key: '/reports/sales', label: <Link to="/reports/sales">BC bán hàng</Link> },
         { key: '/reports/inventory', label: <Link to="/reports/inventory">BC kho</Link> },
-        { key: '/reports/purchase', label: <Link to="/reports/purchase">BC mua hàng</Link> },
-        { key: '/reports/catalog', label: <Link to="/reports/catalog">BC danh mục</Link> },
       ],
     });
   }
@@ -440,9 +435,8 @@ const BREADCRUMB_MAP = {
   '/purchase/purchase-request': ['Mua hàng', 'Yêu cầu mua hàng'],
   '/purchase/goods-return': ['Mua hàng', 'Trả hàng NCC'],
   '/inventory/inventories': ['Tồn kho', 'Tồn kho'],
-  '/goods-receipts': ['Tồn kho', 'Nhập hàng'],
+  '/goods-receipts': ['Tồn kho', 'Phiếu nhập kho'],
   '/inventory/goods-issue': ['Tồn kho', 'Phiếu xuất kho'],
-  '/inventory/stock-receipt': ['Tồn kho', 'Phiếu nhập kho'],
   '/inventory/transfer': ['Tồn kho', 'Chuyển hàng tồn kho'],
   '/inventory/transfer-confirmation': ['Tồn kho', 'Xác nhận di chuyển hàng tồn kho'],
   '/inventory/stock-counting': ['Tồn kho', 'Kiểm kê kho'],
@@ -496,7 +490,6 @@ const MENU_ANCESTOR_KEYS = {
   '/inventory/inventories': ['ton-kho'],
   '/goods-receipts': ['ton-kho'],
   '/inventory/goods-issue': ['ton-kho'],
-  '/inventory/stock-receipt': ['ton-kho'],
   '/inventory/transfer': ['ton-kho'],
   '/inventory/transfer-confirmation': ['ton-kho'],
   '/inventory/stock-counting': ['ton-kho'],

@@ -1,20 +1,28 @@
 package com.erpqlkho.backend.sales.repository;
 
 import com.erpqlkho.backend.sales.entity.DeliveryOrder;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 
 import java.util.List;
+import java.util.Optional;
 
 public interface DeliveryOrderRepository extends JpaRepository<DeliveryOrder, Long> {
     boolean existsByDocNumber(String docNumber);
+    boolean existsBySalesOrderIdAndStatusNot(Long salesOrderId, String status);
+    Optional<DeliveryOrder> findFirstBySalesOrderIdAndStatusNotOrderByIdAsc(Long salesOrderId, String status);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<DeliveryOrder> findForUpdateById(Long id);
 
     // App Van-Sale (di dong): xem chi tiet 1 don - chi can Don giao hang cua DUNG don do, khong
     // tai het toan bo bang (xem DeliveryOrderController, du lieu lon se rat nang cho mobile).
     java.util.List<DeliveryOrder> findBySalesOrderId(Long salesOrderId);
 
-    // Chieu salesOrderId -> vanWarehouseId cua CAC don giao hang da CLOSED va da chuyen kho that
+    // Chieu salesOrderId -> vanWarehouseId cua cac don giao hang con hieu luc da chuyen kho that
     // (vanWarehouse != null) - dung cho trang Ton kho tinh "Da dat hang" (xem InventoriesController)
     // khong can tai toan bo Don giao hang (chi can 2 cot nay).
     interface ClosedVanMapping {
@@ -24,7 +32,7 @@ public interface DeliveryOrderRepository extends JpaRepository<DeliveryOrder, Lo
 
     @org.springframework.data.jpa.repository.Query(
             "select d.salesOrder.id as salesOrderId, d.vanWarehouse.id as vanWarehouseId "
-                    + "from DeliveryOrder d where d.status = 'CLOSED' and d.vanWarehouse is not null")
+                    + "from DeliveryOrder d where d.status <> 'CANCELLED' and d.vanWarehouse is not null")
     List<ClosedVanMapping> findClosedVanMapping();
 
     // App Van-Sale: danh sach "Don hang" can biet DUNG kho dang o buoc nao (chua tao Don giao hang /

@@ -8,6 +8,7 @@ import axiosClient from '../../../api/axiosClient';
 import { hasPermission } from '../../../utils/auth';
 import { useBranch } from '../../../contexts/BranchContext';
 import { getTenantCode } from '../../../state/tenantStore';
+import { vanSaleDetailColumns } from '../vanSaleDetailColumns';
 
 const WS_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080/api').replace(/\/api\/?$/, '') + '/ws';
 
@@ -55,12 +56,6 @@ const BULK_ENDPOINT = {
   ADVANCE: { confirm: '/van-sale-advances/bulk-confirm', reject: '/van-sale-advances/bulk-reject' },
   RETURN: { confirm: '/van-sale-returns/bulk-confirm', reject: '/van-sale-returns/bulk-reject' },
 };
-
-const advanceDetailColumns = [
-  { title: 'Sản phẩm', key: 'product', render: (_, d) => d.product?.name },
-  { title: 'Số lượng', dataIndex: 'quantity', key: 'quantity' },
-  { title: 'ĐVT', key: 'uom', render: (_, d) => d.uom?.name },
-];
 
 const transferDetailColumns = [
   { title: 'Sản phẩm', key: 'product', render: (_, d) => d.product?.name },
@@ -449,18 +444,7 @@ export default function TransferConfirmationPage() {
               size="small"
               pagination={false}
               dataSource={viewRecord.items}
-              columns={advanceDetailColumns}
-              summary={(items) => (
-                <Table.Summary.Row>
-                  <Table.Summary.Cell index={0}>
-                    <strong>Tổng số lượng</strong>
-                  </Table.Summary.Cell>
-                  <Table.Summary.Cell index={1}>
-                    <strong>{items.reduce((sum, d) => sum + Number(d.quantity || 0), 0).toLocaleString('vi-VN')}</strong>
-                  </Table.Summary.Cell>
-                  <Table.Summary.Cell index={2} />
-                </Table.Summary.Row>
-              )}
+              columns={vanSaleDetailColumns}
             />
           </>
         )}

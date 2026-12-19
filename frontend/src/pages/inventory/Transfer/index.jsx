@@ -10,6 +10,7 @@ import axiosClient from '../../../api/axiosClient';
 import { hasPermission } from '../../../utils/auth';
 import { useBranch } from '../../../contexts/BranchContext';
 import { getTenantCode } from '../../../state/tenantStore';
+import { vanSaleDetailColumns } from '../vanSaleDetailColumns';
 
 const WS_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080/api').replace(/\/api\/?$/, '') + '/ws';
 
@@ -162,6 +163,22 @@ export default function TransferPage() {
   // rieng (het Dieu chuyen kho roi moi toi Ung hang) vi nhu vay 1 phieu Ung hang moi tao van bi
   // "ket" o cuoi danh sach, duoi het moi phieu Dieu chuyen kho cu hon - id rieng tung bang khong
   // so sanh duoc thoi gian thuc giua 2 loai khac nhau.
+  function warehouseLabel(record, direction) {
+    if (record.type === 'TRANSFER') {
+      return (direction === 'from' ? record.fromWarehouse?.name : record.toWarehouse?.name) || '-';
+    }
+    if (record.status === 'CLOSED') {
+      return (direction === 'from' ? record.fromWarehouseName : record.toWarehouseName) || '-';
+    }
+
+    const branchId = record.employee?.user?.branch?.id;
+    if (branchId == null) return '-';
+    const mainSide = record.type === 'ADVANCE' ? 'from' : 'to';
+    const warehouseType = direction === mainSide ? 'MAIN' : 'VAN';
+    const warehouse = warehouses.find((w) => w.branch?.id === branchId && w.warehouseType === warehouseType);
+    return warehouse ? `${warehouse.name} (dự kiến)` : '-';
+  }
+
   const combined = [
     ...transfers.map((t) => ({ ...t, type: 'TRANSFER', key: `T-${t.id}` })),
     ...advances.map((a) => ({ ...a, type: 'ADVANCE', key: `A-${a.id}` })),
@@ -278,8 +295,8 @@ export default function TransferPage() {
     },
     { title: 'Số phiếu', dataIndex: 'docNumber', key: 'docNumber' },
     { title: 'Ngày chứng từ', key: 'docDate', render: (_, r) => (r.type === 'TRANSFER' ? r.docDate : (r.createdAt ? new Date(r.createdAt).toLocaleString('vi-VN') : '-')) },
-    { title: 'Kho đi', key: 'from', render: (_, r) => (r.type === 'TRANSFER' ? r.fromWarehouse?.name : '-') },
-    { title: 'Kho đến', key: 'to', render: (_, r) => (r.type === 'TRANSFER' ? r.toWarehouse?.name : '-') },
+    { title: 'Kho đi', key: 'from', render: (_, r) => warehouseLabel(r, 'from') },
+    { title: 'Kho đến', key: 'to', render: (_, r) => warehouseLabel(r, 'to') },
     {
       title: 'Nhân viên phụ trách',
       key: 'employee',
@@ -343,12 +360,6 @@ export default function TransferPage() {
     { title: 'Số lượng', dataIndex: 'quantity', key: 'quantity' },
     { title: 'Số lô', dataIndex: 'batch', key: 'batch' },
     { title: 'Ghi chú', dataIndex: 'note', key: 'note' },
-  ];
-
-  const advanceViewDetailColumns = [
-    { title: 'Sản phẩm', key: 'product', render: (_, d) => d.product?.name },
-    { title: 'Số lượng', dataIndex: 'quantity', key: 'quantity' },
-    { title: 'ĐVT', key: 'uom', render: (_, d) => d.uom?.name },
   ];
 
   return (
@@ -523,6 +534,8 @@ export default function TransferPage() {
             <Descriptions column={2} bordered size="small" style={{ marginBottom: 16 }}>
               <Descriptions.Item label="Số phiếu">{viewRecord.docNumber}</Descriptions.Item>
               <Descriptions.Item label="Trạng thái">{statusTag(viewRecord)}</Descriptions.Item>
+              <Descriptions.Item label="Kho đi">{warehouseLabel(viewRecord, 'from')}</Descriptions.Item>
+              <Descriptions.Item label="Kho đến">{warehouseLabel(viewRecord, 'to')}</Descriptions.Item>
               <Descriptions.Item label="Nhân viên">{viewRecord.employee?.fullName}</Descriptions.Item>
               <Descriptions.Item label="Chi nhánh">{viewRecord.employee?.user?.branch?.name || '-'}</Descriptions.Item>
               <Descriptions.Item label="Ngày giờ tạo">
@@ -537,7 +550,7 @@ export default function TransferPage() {
               size="small"
               pagination={false}
               dataSource={viewRecord.items}
-              columns={advanceViewDetailColumns}
+              columns={vanSaleDetailColumns}
               summary={(items) => (
                 <Table.Summary.Row>
                   <Table.Summary.Cell index={0}>

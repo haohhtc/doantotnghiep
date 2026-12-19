@@ -77,8 +77,11 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.PUT, "/api/users/*").hasAuthority("PERM_system_user:edit")
                         .requestMatchers(HttpMethod.DELETE, "/api/users/*").hasAuthority("PERM_system_user:delete")
 
+                        .requestMatchers(HttpMethod.GET, "/api/roles/options")
+                            .hasAnyAuthority("PERM_system_user:create", "PERM_system_user:edit")
                         .requestMatchers(HttpMethod.GET, "/api/roles/**").hasAuthority("PERM_system_role:view")
                         .requestMatchers(HttpMethod.POST, "/api/roles").hasAuthority("PERM_system_role:create")
+                        .requestMatchers(HttpMethod.PUT, "/api/roles/*/permissions").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.PUT, "/api/roles/*").hasAuthority("PERM_system_role:edit")
                         .requestMatchers(HttpMethod.DELETE, "/api/roles/*").hasAuthority("PERM_system_role:delete")
 

@@ -37,6 +37,12 @@ public class SalesOrderController {
     // Dung cho trang Ton kho (nhe hon nhieu so voi tai toan bo /sales-orders - entity SalesOrder co
     // 7 quan he EAGER @ManyToOne + 1 EAGER @OneToMany "details", lam GET toan bo rat cham) - xem
     // frontend/src/pages/inventory/Inventories/index.jsx. Da loc san status PENDING/CONFIRMED.
+    @GetMapping("/committed-stock")
+    public ApiResponse<List<com.erpqlkho.backend.sales.repository.SalesOrderRepository.CommittedStock>> committedStock(
+            @RequestParam Long branchId) {
+        return ApiResponse.ok(salesOrderService.findCommittedStock(branchId));
+    }
+
     @GetMapping("/pending-committed-lines")
     public ApiResponse<List<com.erpqlkho.backend.sales.repository.SalesOrderRepository.PendingCommittedLine>> pendingCommittedLines() {
         return ApiResponse.ok(salesOrderService.findPendingCommittedLines());
@@ -74,8 +80,7 @@ public class SalesOrderController {
 
     @PostMapping("/{id}/confirm")
     public ApiResponse<SalesOrder> confirm(@PathVariable Long id) {
-        // Chi DUYET don (xem SalesOrderService.confirm): chua tru kho, chua tao Don giao hang.
-        return ApiResponse.ok("Da xac nhan don hang - tao Don giao hang de xuat kho", salesOrderService.confirm(id));
+        return ApiResponse.ok("Da xac nhan don hang va tao Don giao hang cho giao", salesOrderService.confirm(id));
     }
 
     @PostMapping("/{id}/cancel")
