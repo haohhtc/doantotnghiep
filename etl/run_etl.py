@@ -17,6 +17,7 @@ import pandas as pd
 from sqlalchemy import text
 
 from config.db_config import get_oltp_engine, get_dw_engine, TENANTS, DEFAULT_TENANT
+from config.tenant_catalog import get_tenant_id, ensure_tenant_id_columns
 from load.load_raw import load_all_raw
 from extract.extract_raw import (
     extract_products, extract_suppliers, extract_warehouses, extract_customers,
@@ -46,6 +47,7 @@ def run_tenant(tenant):
     dw = get_dw_engine(tenant)
     print(f"\n######## TENANT {tenant}: WEB_{tenant} -> DWH_{tenant} ########")
     _ensure_fact_columns(dw)
+    ensure_tenant_id_columns(dw, get_tenant_id(tenant))
 
     print("== 0. Copy raw (OLTP -> raw_* trong DW, nguyen ban khong bien doi) ==")
     raw_counts = load_all_raw(oltp, dw)

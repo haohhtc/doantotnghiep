@@ -23,6 +23,14 @@ public class TenantProperties {
     // tu App (X-Client: APP) van dung chung database Web cua CUNG tenant.
     private boolean tenantAppDbEnabled = false;
 
+    // Database QUAN LY tenant (SAAS) - so dang ky cac Cong ty khach hang, xem TenantCatalog.
+    // Doc duoc thi danh sach tenant lay tu day (ghi de app.tenants); khong doc duoc thi dung app.tenants
+    // trong application.yml nhu cu (phong khi chua tao SAAS / moi truong khac) -> khong lam hong he thong.
+    private String saasDb = "SAAS";
+
+    // Tu dong them cot tenant_id vao MOI bang cua tung database tenant (TenantColumnEnsurer). Tat = false.
+    private boolean tenantIdColumnEnabled = true;
+
     public Optional<Tenant> find(String code) {
         if (code == null) return Optional.empty();
         return tenants.stream().filter(t -> t.getCode().equalsIgnoreCase(code)).findFirst();
@@ -35,10 +43,17 @@ public class TenantProperties {
     @Getter
     @Setter
     public static class Tenant {
+        // Ma tenant_id trong SAAS.tenant - cung la gia tri cot tenant_id cua moi bang trong database cua cong ty.
+        private Integer id;
+        private String status = "ACTIVE";
         private String code;
         private String name;
         private String webDb;
         private String dwhDb;
         private String appDb;
+
+        public boolean isActive() {
+            return "ACTIVE".equalsIgnoreCase(status);
+        }
     }
 }

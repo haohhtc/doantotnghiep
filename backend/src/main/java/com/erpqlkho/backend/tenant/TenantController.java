@@ -22,6 +22,7 @@ public class TenantController {
     @GetMapping
     public ApiResponse<List<TenantSummary>> list() {
         return ApiResponse.ok(tenantProperties.getTenants().stream()
+                .filter(TenantProperties.Tenant::isActive)
                 .map(t -> new TenantSummary(t.getCode(), t.getName()))
                 .toList());
     }

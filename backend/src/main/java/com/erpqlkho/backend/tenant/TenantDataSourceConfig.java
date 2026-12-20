@@ -11,6 +11,7 @@ import org.springframework.context.annotation.Primary;
 
 import javax.sql.DataSource;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 // Thay cho datasource don le cua Spring Boot: tao 1 connection pool cho MOI database vat ly cua
@@ -41,13 +42,26 @@ public class TenantDataSourceConfig {
     @Bean
     @Primary
     public DataSource dataSource(TenantProperties tenantProperties) {
+        // Danh sach Cong ty uu tien lay tu database quan ly SAAS; khong co thi giu app.tenants (application.yml).
+        List<TenantProperties.Tenant> fromCatalog = TenantCatalog.load(
+                tenantProperties.getSaasDb(), host, port, username, password);
+        if (fromCatalog != null) {
+            tenantProperties.setTenants(fromCatalog);
+        } else {
+            int next = 1;
+            for (TenantProperties.Tenant t : tenantProperties.getTenants()) {
+                if (t.getId() == null) t.setId(next);
+                next++;
+            }
+        }
+
         Map<Object, Object> targets = new HashMap<>();
         for (TenantProperties.Tenant tenant : tenantProperties.getTenants()) {
             targets.put(TenantContext.routingKey(tenant.getCode(), TenantContext.SOURCE_WEB),
-                    buildAndMigrate(tenant.getCode() + "_WEB", tenant.getWebDb()));
+                    buildAndMigrate(tenant.getCode() + "_WEB", tenant.getWebDb(), tenant.getId(), tenantProperties));
             if (tenantProperties.isTenantAppDbEnabled()) {
                 targets.put(TenantContext.routingKey(tenant.getCode(), TenantContext.SOURCE_APP),
-                        buildAndMigrate(tenant.getCode() + "_APP", tenant.getAppDb()));
+                        buildAndMigrate(tenant.getCode() + "_APP", tenant.getAppDb(), tenant.getId(), tenantProperties));
             }
         }
 
@@ -61,7 +75,7 @@ public class TenantDataSourceConfig {
         return routing;
     }
 
-    private DataSource buildAndMigrate(String poolName, String database) {
+    private DataSource buildAndMigrate(String poolName, String database, int tenantId, TenantProperties props) {
         HikariDataSource ds = new HikariDataSource();
         ds.setPoolName(poolName);
         ds.setJdbcUrl("jdbc:mysql://" + host + ":" + port + "/" + database
@@ -80,6 +94,9 @@ public class TenantDataSourceConfig {
                 .baselineOnMigrate(true)
                 .load()
                 .migrate();
+        if (props.isTenantIdColumnEnabled()) {
+            TenantColumnEnsurer.ensure(ds, database, tenantId);
+        }
         return ds;
     }
 }
