@@ -43,21 +43,14 @@ public class TenantRoutingFilter extends OncePerRequestFilter {
         } else {
             tenant = tenantProperties.find(requested.trim()).orElse(null);
             if (tenant == null) {
-                // Filter nay chay TRUOC CORS cua Spring Security -> tu gan header CORS, neu khong
-                // trinh duyet chan response va Frontend chi thay loi mang chung chung.
-                String origin = request.getHeader("Origin");
-                if (origin != null && corsConfigurationSource != null) {
-                    var cors = corsConfigurationSource.getCorsConfiguration(request);
-                    if (cors != null && cors.checkOrigin(origin) != null) {
-                        response.setHeader("Access-Control-Allow-Origin", origin);
-                        response.setHeader("Vary", "Origin");
-                    }
-                }
-                response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
-                response.setContentType("application/json");
-                response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-                response.getWriter().write("{\"success\":false,\"message\":\"Ma cong ty khong hop le: "
-                        + requested.replaceAll("[^A-Za-z0-9_-]", "") + "\",\"data\":null}");
+                reject(request, response, HttpServletResponse.SC_BAD_REQUEST,
+                        "Ma cong ty khong hop le: " + requested.replaceAll("[^A-Za-z0-9_-]", ""));
+                return;
+            }
+            // Cong ty bi tam ngung (SAAS.tenant.status = SUSPENDED): chan ngay, khong cham toi database cua ho.
+            if (!tenant.isActive()) {
+                reject(request, response, HttpServletResponse.SC_FORBIDDEN,
+                        "Cong ty " + tenant.getCode() + " dang tam ngung su dung dich vu");
                 return;
             }
         }
@@ -72,5 +65,23 @@ public class TenantRoutingFilter extends OncePerRequestFilter {
         } finally {
             TenantContext.clear();
         }
+    }
+
+    // Filter nay chay TRUOC CORS cua Spring Security -> tu gan header CORS, neu khong trinh duyet chan
+    // response va Frontend chi thay loi mang chung chung.
+    private void reject(HttpServletRequest request, HttpServletResponse response, int status, String message)
+            throws IOException {
+        String origin = request.getHeader("Origin");
+        if (origin != null && corsConfigurationSource != null) {
+            var cors = corsConfigurationSource.getCorsConfiguration(request);
+            if (cors != null && cors.checkOrigin(origin) != null) {
+                response.setHeader("Access-Control-Allow-Origin", origin);
+                response.setHeader("Vary", "Origin");
+            }
+        }
+        response.setStatus(status);
+        response.setContentType("application/json");
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        response.getWriter().write("{\"success\":false,\"message\":\"" + message + "\",\"data\":null}");
     }
 }

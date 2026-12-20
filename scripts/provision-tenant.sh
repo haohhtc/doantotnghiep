@@ -13,10 +13,15 @@
 # KHONG chep (rieng tung nhan hang, de trong cho script sinh du lieu): san pham, danh muc SP, nha
 # cung cap, bang gia, ton kho va TOAN BO chung tu giao dich.
 #
-# Dung: bash scripts/provision-tenant.sh ACE
+# Dung: bash scripts/provision-tenant.sh ACE "Acecook Viet Nam"   (ten cong ty - tuy chon)
+#
+# Dong thoi dang ky Cong ty vao database quan ly SAAS (bang tenant) neu SAAS da duoc tao
+# (scripts/provision-saas.sh). Cot tenant_id cua moi bang trong database moi se do backend tu dat
+# dung ma tenant luc khoi dong ke tiep.
 set -euo pipefail
 
 CODE="${1:?Thieu ma tenant, vd: bash scripts/provision-tenant.sh ACE}"
+NAME="${2:-$CODE}"
 TARGET="WEB_${CODE}"
 SOURCE="WEB_ORN"
 CONTAINER="erp-mysql-oltp"
@@ -63,4 +68,12 @@ SELECT 'user', COUNT(*) FROM ${TARGET}.user;
 SELECT 'customer', COUNT(*) FROM ${TARGET}.customer;
 SELECT 'product', COUNT(*) FROM ${TARGET}.product;
 SELECT 'flyway_max', MAX(CAST(version AS UNSIGNED)) FROM ${TARGET}.flyway_schema_history;"
+saas=$(docker exec "$CONTAINER" mysql -uroot -p"$ROOT_PW" -N -e \
+  "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='SAAS'" 2>/dev/null)
+if [ "$saas" = "1" ]; then
+  echo ">> Dang ky ${CODE} vao database quan ly SAAS"
+  mysql_root -e "INSERT INTO SAAS.tenant (code, name, web_db, dwh_db, app_db) VALUES ('${CODE}', '${NAME}', 'WEB_${CODE}', 'DWH_${CODE}', 'APP_${CODE}') ON DUPLICATE KEY UPDATE name = VALUES(name);"
+else
+  echo ">> (Chua co database SAAS - chay scripts/provision-saas.sh de quan ly tenant tap trung; tam thoi khai bao trong application.yml)"
+fi
 echo ">> Xong ${TARGET}"
