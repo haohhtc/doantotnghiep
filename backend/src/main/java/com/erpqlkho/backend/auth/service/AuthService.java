@@ -5,6 +5,8 @@ import com.erpqlkho.backend.auth.dto.LoginResponse;
 import com.erpqlkho.backend.auth.security.JwtUtil;
 import com.erpqlkho.backend.auth.security.PermissionGrants;
 import com.erpqlkho.backend.common.exception.ApiException;
+import com.erpqlkho.backend.saas.LoginGuard;
+import com.erpqlkho.backend.tenant.TenantContext;
 import com.erpqlkho.backend.system.service.ActiveSessionService;
 import com.erpqlkho.backend.system.service.LoginLogService;
 import com.erpqlkho.backend.user.entity.User;
@@ -30,16 +32,21 @@ public class AuthService {
     private final LoginLogService loginLogService;
     private final ActiveSessionService activeSessionService;
     private final HttpServletRequest httpServletRequest;
+    private final LoginGuard loginGuard;
 
     // @Transactional: giu Hibernate session mo trong luc method chay, vi user.getRole() la LAZY.
     // loginLogService/activeSessionService tu chay trong transaction RIENG (REQUIRES_NEW) nen
     // khong the "nhiem doc" transaction nay du ghi log co loi hay khong - xem LoginLogService.
     @Transactional
     public LoginResponse login(LoginRequest request) {
+        String tenantCode = TenantContext.getTenant();
+        // Khoa tam tai khoan neu dang nhap sai lien tiep (chinh sach tung cong ty trong SAAS.tenant).
+        loginGuard.assertNotLocked(tenantCode, request.getUsername(), httpServletRequest);
         try {
             authenticationManager.authenticate(
                     new UsernamePasswordAuthenticationToken(request.getUsername(), request.getPassword()));
         } catch (BadCredentialsException e) {
+            loginGuard.record(tenantCode, request.getUsername(), false, "BAD_CREDENTIALS", httpServletRequest);
             loginLogService.record(request.getUsername(), false, httpServletRequest);
             throw new ApiException(HttpStatus.UNAUTHORIZED, "Sai ten dang nhap hoac mat khau");
         }
@@ -52,6 +59,7 @@ public class AuthService {
         boolean headOffice = com.erpqlkho.backend.auth.security.BranchAccess.isHeadOffice(user);
         String token = jwtUtil.generateToken(user.getUsername(), user.getRole().getCode(), headOffice,
                 user.getBranches().stream().map(b -> b.getCode()).toList());
+        loginGuard.record(tenantCode, request.getUsername(), true, null, httpServletRequest);
         loginLogService.record(request.getUsername(), true, httpServletRequest);
         activeSessionService.recordSession(user, token, httpServletRequest);
 
