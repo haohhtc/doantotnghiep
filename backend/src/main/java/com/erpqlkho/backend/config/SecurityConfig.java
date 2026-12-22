@@ -202,6 +202,38 @@ public class SecurityConfig {
 
                         .requestMatchers(HttpMethod.GET, "/api/stock/**").hasAuthority("PERM_stock:view")
 
+                        // ===================== NHAP DU LIEU NEN TU EXCEL (MDM) =====================
+                        // Moi loai du lieu can dung quyen "tao" cua danh muc tuong ung (ca tai mau, kiem tra va nhap).
+                        .requestMatchers("/api/mdm-import/regions/**").hasAuthority("PERM_region:create")
+                        .requestMatchers("/api/mdm-import/provinces/**").hasAuthority("PERM_province:create")
+                        .requestMatchers("/api/mdm-import/districts/**").hasAuthority("PERM_district:create")
+                        .requestMatchers("/api/mdm-import/wards/**").hasAuthority("PERM_ward:create")
+                        .requestMatchers("/api/mdm-import/uoms/**").hasAuthority("PERM_uom:create")
+                        .requestMatchers("/api/mdm-import/uom-groups/**").hasAuthority("PERM_uom_group:create")
+                        .requestMatchers("/api/mdm-import/uom-conversions/**").hasAuthority("PERM_uom_group:create")
+                        .requestMatchers("/api/mdm-import/tax-groups/**").hasAuthority("PERM_tax_group:create")
+                        .requestMatchers("/api/mdm-import/product-categories/**").hasAuthority("PERM_product_category:create")
+                        .requestMatchers("/api/mdm-import/product-groups/**").hasAuthority("PERM_product_group:create")
+                        .requestMatchers("/api/mdm-import/product-group-members/**").hasAuthority("PERM_product_group:create")
+                        .requestMatchers("/api/mdm-import/products/**").hasAuthority("PERM_product:create")
+                        .requestMatchers("/api/mdm-import/price-lists/**").hasAuthority("PERM_price_list:create")
+                        .requestMatchers("/api/mdm-import/price-list-items/**").hasAuthority("PERM_price_list:create")
+                        .requestMatchers("/api/mdm-import/employee-positions/**").hasAuthority("PERM_employee_position:create")
+                        .requestMatchers("/api/mdm-import/salesman-types/**").hasAuthority("PERM_salesman_type:create")
+                        .requestMatchers("/api/mdm-import/employees/**").hasAuthority("PERM_employee:create")
+                        .requestMatchers("/api/mdm-import/branches/**").hasAuthority("PERM_branch:create")
+                        .requestMatchers("/api/mdm-import/warehouses/**").hasAuthority("PERM_warehouse:create")
+                        .requestMatchers("/api/mdm-import/selling-zones/**").hasAuthority("PERM_selling_zone:create")
+                        .requestMatchers("/api/mdm-import/suppliers/**").hasAuthority("PERM_supplier:create")
+                        .requestMatchers("/api/mdm-import/customer-channels/**").hasAuthority("PERM_customer_channel:create")
+                        .requestMatchers("/api/mdm-import/customer-groups/**").hasAuthority("PERM_customer_group:create")
+                        .requestMatchers("/api/mdm-import/customer-group-members/**").hasAuthority("PERM_customer_group:create")
+                        .requestMatchers("/api/mdm-import/customers/**").hasAuthority("PERM_customer:create")
+                        .requestMatchers("/api/mdm-import/route-masters/**").hasAuthority("PERM_route_master:create")
+                        .requestMatchers("/api/mdm-import/route-outlets/**").hasAuthority("PERM_route_master:create")
+                        .requestMatchers("/api/mdm-import/route-salesmen/**").hasAuthority("PERM_route_master:create")
+                        .requestMatchers("/api/mdm-import/route-managers/**").hasAuthority("PERM_route_master:create")
+
                         // ===================== DANH MUC (CRUD don gian, khong co hanh dong rieng) =====================
                         .requestMatchers(HttpMethod.GET, "/api/products/**").hasAuthority("PERM_product:view")
                         .requestMatchers(HttpMethod.POST, "/api/products/**").hasAuthority("PERM_product:create")

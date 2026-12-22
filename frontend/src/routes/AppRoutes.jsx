@@ -8,6 +8,7 @@ import ProductCategoryPage from '../pages/category/ProductCategory';
 import ProductGroupsPage from '../pages/productGroups';
 import CompanyPage from '../pages/company';
 import VendorsPage from '../pages/vendors';
+import MdmImportPage from '../pages/mdmImport';
 import WarehousesPage from '../pages/warehouses';
 import CustomersPage from '../pages/customers';
 import CustomerGroupsPage from '../pages/customerGroups';
@@ -64,6 +65,7 @@ export default function AppRoutes() {
             <Route path="/product-groups" element={<ProductGroupsPage />} />
             <Route path="/company" element={<CompanyPage />} />
             <Route path="/vendors" element={<VendorsPage />} />
+            <Route path="/mdm-import" element={<MdmImportPage />} />
             <Route path="/warehouses" element={<WarehousesPage />} />
             <Route path="/customers" element={<CustomersPage />} />
             <Route path="/customer-groups" element={<CustomerGroupsPage />} />
