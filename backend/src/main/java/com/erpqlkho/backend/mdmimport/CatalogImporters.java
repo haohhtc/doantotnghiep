@@ -44,6 +44,7 @@ import com.erpqlkho.backend.category.province.service.ProvinceService;
 import com.erpqlkho.backend.category.region.dto.RegionDto;
 import com.erpqlkho.backend.category.region.repository.RegionRepository;
 import com.erpqlkho.backend.category.region.service.RegionService;
+import com.erpqlkho.backend.category.routemaster.dto.RouteAssignmentDto;
 import com.erpqlkho.backend.category.routemaster.dto.RouteMasterDto;
 import com.erpqlkho.backend.category.routemaster.dto.RouteMasterOutletDto;
 import com.erpqlkho.backend.category.routemaster.repository.RouteMasterRepository;
@@ -140,15 +141,21 @@ public class CatalogImporters {
 
     @Bean
     MdmImporter uomGroupImporter(Lookups lk, UomGroupService svc, UomGroupRepository repo) {
-        return new SpecImporter(lk, "uom-groups", "Nhóm đơn vị tính", "Nhóm ĐVT với đơn vị gốc. Hệ số quy đổi nhập ở mục Quy đổi đơn vị tính.", 21, List.of(
+        SpecImporter head = new SpecImporter(lk, "uom-groups", "Nhóm đơn vị tính", "Nhóm ĐVT với đơn vị gốc. Hệ số quy đổi nhập ở mục Quy đổi đơn vị tính.", 21, List.of(
                 text("code", "Mã nhóm ĐVT", true, 50, "NHOM-GOI-THUNG"), text("name", "Tên nhóm ĐVT", true, 150, "Gói - Thùng"),
                 ref("baseUom", "Mã ĐVT gốc", true, "uom", "Đơn vị tính", "GOI")),
                 (v, r) -> { UomGroupDto d = new UomGroupDto(); d.setCode(s(v, "code")); d.setName(s(v, "name")); d.setBaseUomId(v.id("baseUom")); return d; },
                 o -> svc.create((UomGroupDto) o)).code("code", repo::existsByCode);
+        return new CompositeImporter(head, "Nhóm đơn vị tính", "code", List.of(
+                new CompositeImporter.Detail("Quy đổi ĐVT", uomConversionImporterImpl(lk, svc), "uomGroup")));
     }
 
     @Bean
     MdmImporter uomConversionImporter(Lookups lk, UomGroupService svc) {
+        return uomConversionImporterImpl(lk, svc);
+    }
+
+    private static SpecImporter uomConversionImporterImpl(Lookups lk, UomGroupService svc) {
         return new SpecImporter(lk, "uom-conversions", "Quy đổi đơn vị tính", "Hệ số quy đổi của từng ĐVT trong nhóm ĐVT.", 22, List.of(
                 ref("group", "Mã nhóm ĐVT", true, "uomGroup", "Nhóm ĐVT", "NHOM-GOI-THUNG"),
                 ref("uom", "Mã ĐVT", true, "uom", "Đơn vị tính", "THUNG"),
@@ -190,15 +197,21 @@ public class CatalogImporters {
 
     @Bean
     MdmImporter productGroupImporter(Lookups lk, ProductGroupService svc, ProductGroupRepository repo) {
-        return new SpecImporter(lk, "product-groups", "Nhóm hàng", "Nhóm hàng để gom sản phẩm (thành viên nhập ở mục Thành viên nhóm hàng).", 25, List.of(
+        SpecImporter head = new SpecImporter(lk, "product-groups", "Nhóm hàng", "Nhóm hàng để gom sản phẩm (thành viên nhập ở mục Thành viên nhóm hàng).", 25, List.of(
                 text("code", "Mã nhóm hàng", true, 50, "NH-KM"), text("name", "Tên nhóm hàng", true, 150, "Hàng khuyến mãi"),
                 text("description", "Mô tả", false, 500, "")),
                 (v, r) -> { ProductGroupDto d = new ProductGroupDto(); d.setCode(s(v, "code")); d.setName(s(v, "name")); d.setDescription(s(v, "description")); return d; },
                 o -> svc.create((ProductGroupDto) o)).code("code", repo::existsByCode);
+        return new CompositeImporter(head, "Nhóm hàng", "code", List.of(
+                new CompositeImporter.Detail("Sản phẩm trong nhóm", productGroupMemberImporterImpl(lk, svc), "productGroup")));
     }
 
     @Bean
     MdmImporter productGroupMemberImporter(Lookups lk, ProductGroupService svc) {
+        return productGroupMemberImporterImpl(lk, svc);
+    }
+
+    private static SpecImporter productGroupMemberImporterImpl(Lookups lk, ProductGroupService svc) {
         return new SpecImporter(lk, "product-group-members", "Thành viên nhóm hàng", "Gán sản phẩm vào nhóm hàng.", 43, List.of(
                 ref("group", "Mã nhóm hàng", true, "productGroup", "Nhóm hàng", "NH-KM"),
                 ref("product", "Mã sản phẩm", true, "product", "Sản phẩm", "SP001")),
@@ -250,16 +263,22 @@ public class CatalogImporters {
 
     @Bean
     MdmImporter priceListImporter(Lookups lk, PriceListService svc, PriceListRepository repo) {
-        return new SpecImporter(lk, "price-lists", "Bảng giá", "Bảng giá bán / mua (dòng giá nhập ở mục Dòng giá).", 26, List.of(
+        SpecImporter head = new SpecImporter(lk, "price-lists", "Bảng giá", "Bảng giá bán / mua (dòng giá nhập ở mục Dòng giá).", 26, List.of(
                 text("code", "Mã bảng giá", true, 50, "BG-BAN-LE"), text("name", "Tên bảng giá", true, 150, "Bảng giá bán lẻ"),
                 enumOf("type", "Loại bảng giá", true, "SALE", "SALE", "PURCHASE"),
                 bool("active", "Đang hoạt động", "Có")),
                 (v, r) -> { PriceListDto d = new PriceListDto(); d.setCode(s(v, "code")); d.setName(s(v, "name")); d.setType(s(v, "type")); d.setActive(v.bool("active")); return d; },
                 o -> svc.create((PriceListDto) o)).code("code", repo::existsByCode);
+        return new CompositeImporter(head, "Bảng giá", "code", List.of(
+                new CompositeImporter.Detail("Dòng giá", priceListItemImporterImpl(lk, svc), "priceList")));
     }
 
     @Bean
     MdmImporter priceListItemImporter(Lookups lk, PriceListService svc) {
+        return priceListItemImporterImpl(lk, svc);
+    }
+
+    private static SpecImporter priceListItemImporterImpl(Lookups lk, PriceListService svc) {
         return new SpecImporter(lk, "price-list-items", "Dòng giá trong bảng giá", "Giá của sản phẩm theo ĐVT và thời gian hiệu lực.", 45, List.of(
                 ref("priceList", "Mã bảng giá", true, "priceList", "Bảng giá", "BG-BAN-LE"),
                 ref("product", "Mã sản phẩm", true, "product", "Sản phẩm", "SP001"),
@@ -460,11 +479,13 @@ public class CatalogImporters {
 
     @Bean
     MdmImporter customerGroupImporter(Lookups lk, CustomerGroupService svc, CustomerGroupRepository repo) {
-        return new SpecImporter(lk, "customer-groups", "Nhóm khách hàng", "Nhóm khách hàng (thành viên nhập ở mục Thành viên nhóm khách hàng).", 37, List.of(
+        SpecImporter head = new SpecImporter(lk, "customer-groups", "Nhóm khách hàng", "Nhóm khách hàng (thành viên nhập ở mục Thành viên nhóm khách hàng).", 37, List.of(
                 text("code", "Mã nhóm KH", true, 50, "VIP"), text("name", "Tên nhóm KH", true, 150, "Khách hàng VIP"),
                 text("description", "Mô tả", false, 500, "")),
                 (v, r) -> { CustomerGroupDto d = new CustomerGroupDto(); d.setCode(s(v, "code")); d.setName(s(v, "name")); d.setDescription(s(v, "description")); return d; },
                 o -> svc.create((CustomerGroupDto) o)).code("code", repo::existsByCode);
+        return new CompositeImporter(head, "Nhóm khách hàng", "code", List.of(
+                new CompositeImporter.Detail("Khách hàng trong nhóm", customerGroupMemberImporterImpl(lk, svc), "customerGroup")));
     }
 
     @Bean
@@ -492,6 +513,10 @@ public class CatalogImporters {
 
     @Bean
     MdmImporter customerGroupMemberImporter(Lookups lk, CustomerGroupService svc) {
+        return customerGroupMemberImporterImpl(lk, svc);
+    }
+
+    private static SpecImporter customerGroupMemberImporterImpl(Lookups lk, CustomerGroupService svc) {
         return new SpecImporter(lk, "customer-group-members", "Thành viên nhóm khách hàng", "Gán khách hàng vào nhóm khách hàng.", 44, List.of(
                 ref("group", "Mã nhóm KH", true, "customerGroup", "Nhóm khách hàng", "VIP"),
                 ref("customer", "Mã khách hàng", true, "customer", "Khách hàng", "KH001")),
@@ -503,7 +528,7 @@ public class CatalogImporters {
     // ====================== TUYEN BAN HANG ======================
     @Bean
     MdmImporter routeMasterImporter(Lookups lk, RouteMasterService svc, RouteMasterRepository repo) {
-        return new SpecImporter(lk, "route-masters", "Khung tuyến bán hàng", "Khung tuyến (khách hàng của tuyến nhập ở mục Khách hàng trong tuyến).", 46, List.of(
+        SpecImporter head = new SpecImporter(lk, "route-masters", "Khung tuyến bán hàng", "Khung tuyến (khách hàng của tuyến nhập ở mục Khách hàng trong tuyến).", 46, List.of(
                 text("code", "Mã khung tuyến", true, 50, "KT-Q1-01"), text("name", "Tên khung tuyến", true, 150, "Tuyến Quận 1 - số 1"),
                 text("type", "Loại tuyến", false, 50, "PRESALES"), text("channel", "Kênh", false, 50, "GT"),
                 text("sellingCategory", "Danh mục bán hàng", false, 100, ""),
@@ -522,10 +547,18 @@ public class CatalogImporters {
                     return d;
                 },
                 o -> svc.create((RouteMasterDto) o)).code("code", repo::existsByCode);
+        return new CompositeImporter(head, "Khung tuyến", "code", List.of(
+                new CompositeImporter.Detail("Khách hàng trong tuyến", routeOutletImporterImpl(lk, svc), "route"),
+                new CompositeImporter.Detail("NVBH của tuyến", routeAssignmentsImpl(lk, svc, false), "route"),
+                new CompositeImporter.Detail("Quản lý của tuyến", routeAssignmentsImpl(lk, svc, true), "route")));
     }
 
     @Bean
     MdmImporter routeOutletImporter(Lookups lk, RouteMasterService svc) {
+        return routeOutletImporterImpl(lk, svc);
+    }
+
+    private static SpecImporter routeOutletImporterImpl(Lookups lk, RouteMasterService svc) {
         return new SpecImporter(lk, "route-outlets", "Khách hàng trong tuyến",
                 "Gán khách hàng vào khung tuyến, kèm thứ tự và lịch ghé thăm. Mỗi khách hàng chỉ thuộc một tuyến.", 47, List.of(
                 ref("route", "Mã khung tuyến", true, "route", "Khung tuyến", "KT-Q1-01"),
@@ -558,5 +591,37 @@ public class CatalogImporters {
                 },
                 o -> { Object[] a = (Object[]) o; svc.assignOutlet((Long) a[0], (RouteMasterOutletDto) a[1]); })
                 .pair("Khách hàng", v -> "c" + v.id("customer"));
+    }
+
+    private static SpecImporter routeAssignmentsImpl(Lookups lk, RouteMasterService svc, boolean manager) {
+        String who = manager ? "Quản lý" : "NVBH";
+        return new SpecImporter(lk, manager ? "route-managers" : "route-salesmen", manager ? "Quản lý của khung tuyến" : "NVBH của khung tuyến",
+                "Phân công " + who + " phụ trách khung tuyến theo khoảng thời gian (các khoảng của cùng tuyến không được chồng nhau).",
+                manager ? 49 : 48, List.of(
+                ref("route", "Mã khung tuyến", true, "route", "Khung tuyến", "KT-Q1-01"),
+                ref("employee", "Mã nhân viên", true, "employee", "Nhân viên", "NV001"),
+                date("effectiveDate", "Ngày hiệu lực", true, "01/01/2026"),
+                date("endDate", "Ngày kết thúc", false, "")),
+                (v, r) -> {
+                    if (v.date("endDate") != null && v.date("endDate").isBefore(v.date("effectiveDate"))) r.error("Ngày kết thúc", "Không được trước ngày hiệu lực");
+                    RouteAssignmentDto d = new RouteAssignmentDto();
+                    d.setEmployeeId(v.id("employee")); d.setEffectiveDate(v.date("effectiveDate")); d.setEndDate(v.date("endDate"));
+                    return new Object[]{v.id("route"), d};
+                },
+                o -> {
+                    Object[] a = (Object[]) o;
+                    if (manager) svc.addManagerAssignment((Long) a[0], (RouteAssignmentDto) a[1]);
+                    else svc.addSalesmanAssignment((Long) a[0], (RouteAssignmentDto) a[1]);
+                }).pair("Tuyến + nhân viên + ngày hiệu lực", v -> v.id("route") + "|" + v.id("employee") + "|" + v.date("effectiveDate"));
+    }
+
+    @Bean
+    MdmImporter routeSalesmanAssignmentImporter(Lookups lk, RouteMasterService svc) {
+        return routeAssignmentsImpl(lk, svc, false);
+    }
+
+    @Bean
+    MdmImporter routeManagerAssignmentImporter(Lookups lk, RouteMasterService svc) {
+        return routeAssignmentsImpl(lk, svc, true);
     }
 }

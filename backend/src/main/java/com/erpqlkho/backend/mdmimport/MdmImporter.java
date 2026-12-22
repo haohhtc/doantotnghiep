@@ -17,6 +17,16 @@ public interface MdmImporter {
 
     List<Column> columns();
 
+    /** Cac sheet cua tep. Mac dinh mot sheet "Du lieu"; nhom co chi tiet (vd nhom hang + san pham) co nhieu sheet. */
+    default List<SheetDef> sheets() {
+        return List.of(new SheetDef("Dữ liệu", columns()));
+    }
+
+    /** Kiem tra du lieu cua tat ca sheet (theo thu tu sheets()). */
+    default Prepared prepareSheets(List<List<ImportRow>> data) {
+        return prepare(data.get(0));
+    }
+
     /** Kiem tra toan bo cac dong, KHONG ghi gi vao co so du lieu. */
     Prepared prepare(List<ImportRow> rows);
 

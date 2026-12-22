@@ -135,6 +135,11 @@ public class SpecImporter extends AbstractImporter {
         return this;
     }
 
+    /** Bang ma -> id hien tai cua mot danh muc tra cuu (doc lai tu co so du lieu). */
+    Map<String, Long> lookupsMap(String refName) {
+        return lookups.map(refName);
+    }
+
     @Override public String key() { return key; }
     @Override public String label() { return label; }
     @Override public String description() { return description; }
@@ -149,10 +154,19 @@ public class SpecImporter extends AbstractImporter {
 
     @Override
     public Prepared prepare(List<ImportRow> rows) {
+        return prepare(rows, Map.of());
+    }
+
+    /** extra: ma khai o sheet khac cua cung tep (ten danh muc -> ma viet hoa -> id tam) coi nhu hop le. */
+    public Prepared prepare(List<ImportRow> rows, Map<String, Map<String, Long>> extra) {
         Ctx ctx = new Ctx();
         Map<String, Map<String, Long>> maps = new HashMap<>();
         for (F f : fields) {
-            if (f.ref() != null) maps.computeIfAbsent(f.ref(), lookups::map);
+            if (f.ref() != null && !maps.containsKey(f.ref())) {
+                Map<String, Long> m = lookups.map(f.ref());
+                if (extra.containsKey(f.ref())) m.putAll(extra.get(f.ref()));
+                maps.put(f.ref(), m);
+            }
         }
         Set<String> seenPairs = new LinkedHashSet<>();
         List<Object> items = new ArrayList<>();

@@ -32,7 +32,8 @@ public class MdmImportController {
                 "label", i.label(),
                 "description", i.description(),
                 "order", i.order(),
-                "columns", i.columns())).toList());
+                "columns", i.columns(),
+                "sheets", i.sheets())).toList());
     }
 
     @GetMapping("/history")

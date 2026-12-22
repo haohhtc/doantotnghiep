@@ -35,6 +35,8 @@ const CREATE_PERMISSION = {
   'customers': 'customer:create',
   'route-masters': 'route_master:create',
   'route-outlets': 'route_master:create',
+  'route-salesmen': 'route_master:create',
+  'route-managers': 'route_master:create',
 };
 
 const STATUS_TAG = {
@@ -181,14 +183,17 @@ export default function MdmImportPage() {
         {current && (
           <div style={{ marginTop: 12 }}>
             <Text type="secondary">{current.description}</Text>
-            <div style={{ marginTop: 8 }}>
-              {current.columns.map((c) => (
-                <Tag key={c.key} color={c.required ? 'gold' : 'default'}>
-                  {c.label}
-                  {c.required ? ' *' : ''}
-                </Tag>
-              ))}
-            </div>
+            {(current.sheets || [{ name: 'Dữ liệu', columns: current.columns }]).map((sh, idx, arr) => (
+              <div key={sh.name} style={{ marginTop: 8 }}>
+                {arr.length > 1 && <Text strong>Sheet {idx + 1}: {sh.name}. </Text>}
+                {sh.columns.map((c) => (
+                  <Tag key={c.key} color={c.required ? 'gold' : 'default'}>
+                    {c.label}
+                    {c.required ? ' *' : ''}
+                  </Tag>
+                ))}
+              </div>
+            ))}
             <Button style={{ marginTop: 12 }} icon={<DownloadOutlined />} onClick={downloadTemplate}>
               Tải tệp mẫu (.xlsx)
             </Button>

@@ -231,6 +231,8 @@ public class SecurityConfig {
                         .requestMatchers("/api/mdm-import/customers/**").hasAuthority("PERM_customer:create")
                         .requestMatchers("/api/mdm-import/route-masters/**").hasAuthority("PERM_route_master:create")
                         .requestMatchers("/api/mdm-import/route-outlets/**").hasAuthority("PERM_route_master:create")
+                        .requestMatchers("/api/mdm-import/route-salesmen/**").hasAuthority("PERM_route_master:create")
+                        .requestMatchers("/api/mdm-import/route-managers/**").hasAuthority("PERM_route_master:create")
 
                         // ===================== DANH MUC (CRUD don gian, khong co hanh dong rieng) =====================
                         .requestMatchers(HttpMethod.GET, "/api/products/**").hasAuthority("PERM_product:view")
