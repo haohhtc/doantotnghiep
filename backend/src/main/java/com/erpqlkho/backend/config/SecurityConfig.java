@@ -202,6 +202,12 @@ public class SecurityConfig {
 
                         .requestMatchers(HttpMethod.GET, "/api/stock/**").hasAuthority("PERM_stock:view")
 
+                        // ===================== NHAP DU LIEU NEN TU EXCEL (MDM) =====================
+                        // Moi loai du lieu can dung quyen "tao" cua danh muc tuong ung (ca tai mau, kiem tra va nhap).
+                        .requestMatchers("/api/mdm-import/suppliers/**").hasAuthority("PERM_supplier:create")
+                        .requestMatchers("/api/mdm-import/products/**").hasAuthority("PERM_product:create")
+                        .requestMatchers("/api/mdm-import/customers/**").hasAuthority("PERM_customer:create")
+
                         // ===================== DANH MUC (CRUD don gian, khong co hanh dong rieng) =====================
                         .requestMatchers(HttpMethod.GET, "/api/products/**").hasAuthority("PERM_product:view")
                         .requestMatchers(HttpMethod.POST, "/api/products/**").hasAuthority("PERM_product:create")
