@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Typography, Card, Radio, Button, Upload, Alert, Table, Space, Statistic, Row, Col, Tag, message, Steps } from 'antd';
+import { Typography, Card, Select, Button, Upload, Alert, Table, Space, Statistic, Row, Col, Tag, message, Steps } from 'antd';
 import { DownloadOutlined, InboxOutlined, CheckCircleOutlined, CloudUploadOutlined } from '@ant-design/icons';
 import axiosClient from '../../api/axiosClient';
 import { hasPermission } from '../../utils/auth';
@@ -8,9 +8,33 @@ const { Title, Paragraph, Text } = Typography;
 
 // Quyen "tao" cua tung danh muc - khop SecurityConfig (/api/mdm-import/<loai>/**).
 const CREATE_PERMISSION = {
-  suppliers: 'supplier:create',
-  products: 'product:create',
-  customers: 'customer:create',
+  'regions': 'region:create',
+  'provinces': 'province:create',
+  'districts': 'district:create',
+  'wards': 'ward:create',
+  'uoms': 'uom:create',
+  'uom-groups': 'uom_group:create',
+  'uom-conversions': 'uom_group:create',
+  'tax-groups': 'tax_group:create',
+  'product-categories': 'product_category:create',
+  'product-groups': 'product_group:create',
+  'product-group-members': 'product_group:create',
+  'products': 'product:create',
+  'price-lists': 'price_list:create',
+  'price-list-items': 'price_list:create',
+  'employee-positions': 'employee_position:create',
+  'salesman-types': 'salesman_type:create',
+  'employees': 'employee:create',
+  'branches': 'branch:create',
+  'warehouses': 'warehouse:create',
+  'selling-zones': 'selling_zone:create',
+  'suppliers': 'supplier:create',
+  'customer-channels': 'customer_channel:create',
+  'customer-groups': 'customer_group:create',
+  'customer-group-members': 'customer_group:create',
+  'customers': 'customer:create',
+  'route-masters': 'route_master:create',
+  'route-outlets': 'route_master:create',
 };
 
 const STATUS_TAG = {
@@ -142,19 +166,18 @@ export default function MdmImportPage() {
       />
 
       <Card title="1. Chọn loại dữ liệu" style={{ marginBottom: 16 }}>
-        <Radio.Group
+        <Select
+          showSearch
+          style={{ width: 460, maxWidth: '100%' }}
           value={typeKey}
-          onChange={(e) => {
-            setTypeKey(e.target.value);
+          optionFilterProp="label"
+          placeholder="Chọn danh mục cần nhập"
+          options={allowedTypes.map((t, i) => ({ value: t.key, label: `${i + 1}. ${t.label}` }))}
+          onChange={(value) => {
+            setTypeKey(value);
             reset();
           }}
-        >
-          {allowedTypes.map((t) => (
-            <Radio.Button key={t.key} value={t.key}>
-              {t.label}
-            </Radio.Button>
-          ))}
-        </Radio.Group>
+        />
         {current && (
           <div style={{ marginTop: 12 }}>
             <Text type="secondary">{current.description}</Text>

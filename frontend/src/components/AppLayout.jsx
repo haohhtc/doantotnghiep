@@ -196,7 +196,7 @@ const ROUTE_PERMISSION_MAP = {
   '/customer-groups': ['customer_group:view'],
   '/customer-channels': ['customer_channel:view'],
   '/vendors': ['supplier:view'],
-  '/mdm-import': ['product:create', 'customer:create', 'supplier:create'],
+  '/mdm-import': ['branch:create', 'customer:create', 'customer_channel:create', 'customer_group:create', 'district:create', 'employee:create', 'employee_position:create', 'price_list:create', 'product:create', 'product_category:create', 'product_group:create', 'province:create', 'region:create', 'route_master:create', 'salesman_type:create', 'selling_zone:create', 'supplier:create', 'tax_group:create', 'uom:create', 'uom_group:create', 'ward:create', 'warehouse:create'],
   '/warehouses': ['warehouse:view'],
   '/branches': ['branch:view'],
   '/selling-zones': ['selling_zone:view'],
